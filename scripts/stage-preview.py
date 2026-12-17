@@ -1,10 +1,11 @@
-"""Attach the three native development builds to a private draft. Never publish a release."""
+"""Attach validated builds to a preview draft. Never publish a release."""
 import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -21,12 +22,14 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def fetch(target, archive, destination):
+def fetch(target, archive, destination, commit=None):
     artifact = get("actions/artifacts/" + str(int(os.environ[target])))
     run = get("actions/runs/" + str(artifact["workflow_run"]["id"]))
     if (run["path"] != ".github/workflows/packages.yml" or run["head_branch"] != "main"
             or run["event"] != "workflow_dispatch" or run["head_repository"]["full_name"] != REPO):
         raise ValueError("Unexpected build source")
+    if commit and (run["head_sha"] != commit or run["conclusion"] != "success"):
+        raise ValueError("Expected a successful build of the tagged commit")
     sources = ["next/Core", "next/ui", "next/Device", "tools/WsLogin", "next/Directory.Build.props"]
     if target == "WINDOWS":
         sources += ["next/Windows", "Assets", "GroupPipeProtocol.cs", "app.manifest", "scripts/windows-package.ps1"]
@@ -48,28 +51,43 @@ def main():
     version = json.loads(Path("next/ui/package.json").read_text())["version"]
     path = "releases/" + str(int(os.environ["DRAFT"]))
     tag = get(path)["tag_name"]
-    if not re.fullmatch("v" + re.escape(version) + r"-preview\.[0-9]+", tag):
+    windows_rc = sys.argv[1:] == ["--windows-rc"]
+    kind = "rc" if windows_rc else "preview"
+    match = re.fullmatch(f"v{re.escape(version)}-{kind}" + r"\.([0-9]+)", tag)
+    if not match:
         raise ValueError("Expected a preview tag for this version")
+    commit = os.environ["GITHUB_SHA"]
+    if windows_rc:
+        commit = subprocess.check_output(["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"], text=True).strip()
+        subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
 
     def assets():
         draft = get(path)
         if not (draft["draft"] and draft["prerelease"] and draft["tag_name"] == tag
-                and draft["target_commitish"] == os.environ["GITHUB_SHA"]):
+                and draft["target_commitish"] == commit):
             raise ValueError("Expected the same unpublished preview draft")
         return {a["name"]: a.get("digest") for a in draft["assets"]}
 
-    assets()
+    if assets() and windows_rc:
+        raise ValueError("A new test certificate requires an empty draft")
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         prefix = f"WS-Nexus-{version}-"
-        files = [Path("docs/guide") / (prefix + "Guide.pdf")]
-        for target, suffix in [("WINDOWS", "Windows-x64.zip"), ("ARM64", "macOS-arm64.dmg"), ("INTEL", "macOS-x64.dmg")]:
-            package = folder / (prefix + suffix)
-            fetch(target, folder / "artifact.zip", package)
-            files.append(package)
-        sums = folder / "SHA256.txt"
-        sums.write_text("".join(f"{digest(f)}  {f.name}\n" for f in files))
-        files.append(sums)
+        if windows_rc:
+            package = folder / (prefix + "Windows-x64.zip")
+            fetch("WINDOWS", folder / "artifact.zip", package, commit)
+            output = folder / "assets"
+            subprocess.run([sys.executable, "scripts/windows-preview.py", package, output, "--rc", match[1]], check=True)
+            files = sorted(output.iterdir())
+        else:
+            files = [Path("docs/guide") / (prefix + "Guide.pdf")]
+            for target, suffix in [("WINDOWS", "Windows-x64.zip"), ("ARM64", "macOS-arm64.dmg"), ("INTEL", "macOS-x64.dmg")]:
+                package = folder / (prefix + suffix)
+                fetch(target, folder / "artifact.zip", package)
+                files.append(package)
+            sums = folder / "SHA256.txt"
+            sums.write_text("".join(f"{digest(f)}  {f.name}\n" for f in files))
+            files.append(sums)
         expected = {f.name: "sha256:" + digest(f) for f in files}
         for file in files:
             current = assets()

@@ -1,0 +1,39 @@
+name: Stage self-signed Windows preview
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: 空的预发布草稿 ID，需已创建对应的 v版本-rc.序号 标签
+        required: true
+      windows:
+        description: 同一提交的 Windows 构建产物 ID
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+concurrency: stage-preview
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 15
+    steps:
+      - name: Install Debian packaging tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git gh python3 nsis openssl osslsigncode
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate build, sign for testing and attach only to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ inputs.draft }}
+          WINDOWS: ${{ inputs.windows }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 scripts/stage-preview.py --windows-rc

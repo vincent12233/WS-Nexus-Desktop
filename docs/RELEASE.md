@@ -4,6 +4,15 @@
 
 本仓库的 `v0.2.27-rc.1` 使用独立的测试证书。客户端仍按原有公钥和地址核验正式更新。预发布不生成 `update-next.json`，也不修改系统证书库。
 
+### 在 GitHub Actions 中打包
+
+1. 先用下方的 **Build desktop installers** 在 main 上选择 Windows 构建。记录成功运行的提交 SHA 和 Windows 产物 ID。
+2. 为这个提交创建 `v<版本>-rc.<正整数>` 标签。新建空的预发布草稿，目标指定相同的完整提交 SHA。
+3. 在 main 上运行 [Stage self-signed Windows preview](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/windows-preview.yml)，输入草稿 ID 与 Windows 产物 ID。脚本校验来源、提交、版本、工作流结果和文件摘要，上传安装器、完整 ZIP 和 SHA256SUMS.txt。它只写草稿。
+4. 重新下载核对签名、摘要和安装内容。每次打包生成的证书不同，发布说明应使用这次成品的指纹。保留预发布标志，避免把测试包设为正式更新。
+
+### 在本机打包
+
 在 Linux 准备 Python 3.11 或更高版本、OpenSSL 3、osslsigncode 2.9 和支持 amd64 Unicode 的 NSIS 3.11。使用下文 Windows 流程生成的原始未签名 ZIP，在仓库根目录执行下列命令。输出目录必须为新目录。
 
 ```sh

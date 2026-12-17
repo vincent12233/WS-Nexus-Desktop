@@ -4,7 +4,7 @@
 
 ## 先看版本，再装软件
 
-1. 打开[发布页](https://github.com/vincent12233/WS-Nexus-Desktop/releases)。0.2.27-rc.1 提供 Windows 自签名预发布包，仅限使用虚构资料测试。安装器和 ZIP 二选一，先看[文件校验和安装说明](../../README.md)。下文第 3 步适用于 ZIP，第 4 步适用于另行构建的 Mac 包。
+1. 打开[发布页](https://github.com/vincent12233/WS-Nexus-Desktop/releases)。0.2.27-rc.2 提供 Windows 自签名预发布包，仅限使用虚构资料测试。安装器和 ZIP 二选一，先看[文件校验和安装说明](../../README.md)。下文第 3 步适用于 ZIP，第 4 步适用于另行构建的 Mac 包。
 2. 已在使用旧版时，进入「数据中心」做一份加密备份，保存密码，再从托盘或菜单栏完全退出。请留存原程序和备份。
 3. Windows 选 `Windows-x64.zip`，完整解压到空文件夹。先双击 `Check-Install.cmd`。它仅使用临时资料检查安装、启动、切换和回退。等待窗口自己结束，看到通过后再打开 `Install.cmd`。失败时保留提示和报告，先不要切换日常程序。
 4. Mac 点左上角苹果菜单的「关于本机」。芯片写着 Apple M 系列时选 `macOS-arm64.dmg`，处理器写着 Intel 时选 `macOS-x64.dmg`。打开镜像，把应用拖到「应用程序」，推出镜像，再从「应用程序」打开。系统如提示无法验证开发者，请停止操作，等待正式签名版本。

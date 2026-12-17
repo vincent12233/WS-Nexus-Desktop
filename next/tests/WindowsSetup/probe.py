@@ -15,10 +15,15 @@ if len(sys.argv) != 2:
 package = Path(sys.argv.pop())
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import desktop
+from windows_package import embedded_html
 
 # Reuse the disposable Linux bridge. Require the exact tested UI inside the assembly.
 code = (package / 'Nexus.Windows.dll').read_bytes()
-assert desktop.html.encode('utf-8') in code, '内嵌页面与本次构建不符'
+# Only the appended license notices can have different checkout line endings.
+embedded = embedded_html(code).decode('utf-8')
+body, end, notices = embedded.rpartition('</body>')
+assert end and body + end + notices.replace('\r\n', '\n') == desktop.html, '内嵌页面与本次构建不符'
+desktop.html = embedded
 check = (desktop.root / 'Windows/StartupCheck.cs').read_text(encoding='utf-8')
 open_demo, rendered, follow = re.findall(r'const string \w+ = """(.+?)""";', check, re.S)
 

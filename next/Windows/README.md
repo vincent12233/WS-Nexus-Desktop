@@ -1,5 +1,11 @@
 # WS Nexus Windows 桌面入口
 
+## 从 0.2.27-rc.1 升级
+
+如果安装提示「未通过本机检查（70）」，请退出旧安装器，下载 [rc.2](https://github.com/vincent12233/WS-Nexus-Desktop/releases/tag/v0.2.27-rc.2) 或更新的完整包。旧安装器未切换程序，不需要卸载、删除资料或安装证书。请先备份，再使用新的安装器或完整解压到独立目录，避免混用两个版本的文件。
+
+rc.2 补齐 WinUI 类型注册与应用资源索引。若仍遇到 70，请保留提示中的失败阶段和十六进制错误码，或者从同一版本 ZIP 启动 `Check-Startup.cmd`。若检查在 85 停止，请核对临时目录深度和可用空间。隔离检查已缩短临时路径，过深的自定义临时目录仍可能超出 SQLCipher 的路径限制。
+
 ## 检查下载包
 
 请在 Windows 11 x64（内部版本 22621 或以上）把整个发布包解压到新文件夹。自包含版携带 .NET 和 Windows App SDK。本次 0.2.27 完整包还包含设备直连组件和 Node.js，无需另装 Node.js 或 WAHA 即可选择设备直连。电脑还需要 Microsoft Edge WebView2 运行时。
@@ -47,7 +53,7 @@
 | 85 | 拒绝失效的预览，重新确认后恢复，检查旧会话失效 |
 | 86 | 重开后核对号码与草稿、结构版本、完整性、外键和恢复前副本 |
 
-开发者可在仓库根目录运行 `python next/tests/windows_package.py 发布目录或ZIP路径`，检查 x64 可执行文件和依赖、嵌入清单的 WinRT 注册、SDK 资源索引、页面完整性、启动脚本与安装清单。该脚本不加载 DLL。Linux 交叉构建未生成应用专用 `resources.pri`，保留了 SDK 自带索引，仍需在 Windows 实测。
+开发者可在仓库根目录运行 `python next/tests/windows_package.py 发布目录或ZIP路径`，检查 x64 可执行文件和依赖、嵌入清单的 WinRT 注册、SDK 资源索引、页面完整性、启动脚本与安装清单。该脚本不加载 DLL。发布包须在 Windows 上原生构建。发布根目录的应用资源索引 `resources.pri` 由 `Nexus.Windows.pri` 生成。Linux 交叉构建仅有 SDK 索引时无法通过当前包检查。
 
 运行 `dotnet run --project next/tests/WindowsSetup -c Release -- 发布目录`，在临时目录测试实际文件复制、升级失败保留旧入口、回退、资料隔离与通知定位。测试也会模拟检查期间程序文件被修改，确认保留原入口。测试使用模拟快捷方式和进程返回码，不启动发布目录内的可执行文件。还需在真实 Windows 上验证安装权限、开始菜单切换、WebView2 及系统托盘。
 

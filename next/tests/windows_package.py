@@ -127,6 +127,11 @@ def check_installer(files, get, code):
     print('已核对本机安装及回退入口和', len(packaged), '项文件摘要。')
 
 
+def embedded_html(code):
+    begin = code.index(b'<!doctype html>')
+    return code[begin:begin+number(code,begin-4)]
+
+
 def check(entries, read):
     files = {n.casefold(): n for n in entries}
     require(len(files) == len(entries), '存在同名 Windows 文件')
@@ -168,8 +173,7 @@ def check(entries, read):
     level = manifest.find('.//{*}requestedExecutionLevel')
     require(level is not None and level.get('level') == 'asInvoker', '权限声明不符')
     code = get(app+'.dll')
-    begin = code.index(b'<!doctype html>')
-    html = code[begin:begin+number(code,begin-4)]
+    html = embedded_html(code)
     require(b'WS-Nexus.html' in code and html.rstrip().endswith(b'</html>') and
             all(x in html for x in (b'session.status',b'window.nexusReply',b'window.chrome',b'desk.version')),
             '内嵌工作区缺失或不完整')

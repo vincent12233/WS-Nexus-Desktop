@@ -1,0 +1,128 @@
+#requires -Version 7.4
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][long]$ArtifactId,
+    [Parameter(Mandatory)][string]$SignTool,
+    [Parameter(Mandatory)][string]$MakeNsis,
+    [Parameter(Mandatory)][string]$SevenZip,
+    [string]$Python = 'python',
+    [switch]$Publish
+)
+. "$PSScriptRoot/stable-release.ps1"
+if (!$IsWindows) { throw '需要 Windows 发布电脑。' }
+$SignTool = (Resolve-Path $SignTool).Path
+$MakeNsis = (Resolve-Path $MakeNsis).Path
+$SevenZip = (Resolve-Path $SevenZip).Path
+
+function Set-ProjectSignature([string]$file) {
+    if ((Get-AuthenticodeSignature $file).Status -ne 'NotSigned') { throw "拒绝替换已有签名 $file" }
+    & $SignTool sign /fd SHA256 /sha1 $pin.Thumbprint /d "WS Nexus $version" /tr http://timestamp.digicert.com /td SHA256 $file
+    $signed = Get-AuthenticodeSignature $file
+    if ($signed.SignerCertificate.Thumbprint -ne $pin.Thumbprint -or !$signed.TimeStamperCertificate -or
+        $signed.Status -eq 'HashMismatch') { throw "签名或时间戳不符 $file" }
+}
+
+Push-Location "$PSScriptRoot/.."
+try {
+    if ((git status --porcelain) -or (git branch --show-current) -cne 'main') { throw '请使用干净的 main 工作目录。' }
+    $commit = git rev-parse HEAD
+    $token = $env:GH_TOKEN
+    if (!$token) {
+        $account = "protocol=https`nhost=github.com`nusername=vincent12233`n`n" | git credential fill | ConvertFrom-StringData
+        $token = $account.password
+    }
+    if (!$token) { throw '请先登录 GitHub。' }
+    $headers = @{ Authorization = "Bearer $token" }
+    $plan = Get-ReleasePlan $commit
+    $version = $plan.tag_name.Substring(1)
+    $stem = "WS-Nexus-$version-Windows-x64"
+    $cert = Get-Item "Cert:\CurrentUser\My\$($pin.Thumbprint)"
+    if (!$cert.HasPrivateKey -or $cert.NotAfter -lt (Get-Date) -or $cert.NotBefore -gt (Get-Date)) {
+        throw '请核对本机项目证书及私钥。'
+    }
+
+    $artifact = Invoke-RestMethod "$api/actions/artifacts/$ArtifactId" -Headers $headers
+    $run = Invoke-RestMethod "$api/actions/runs/$($artifact.workflow_run.id)" -Headers $headers
+    if ($artifact.expired -or $artifact.name -cne 'Build-Windows-X64' -or
+        $run.head_repository.full_name -cne $repo -or $run.path -cne '.github/workflows/packages.yml' -or
+        $run.head_sha -cne $commit -or $run.head_branch -cne 'main' -or
+        $run.event -cne 'workflow_dispatch' -or $run.conclusion -cne 'success') {
+        throw '只接受当前 main 成功构建的 Windows x64 归档。'
+    }
+    $work = (New-Item -Type Directory "build/release-$version-$([guid]::NewGuid().ToString('N'))" -Force).FullName
+    $app = "$work/app"
+    $output = (New-Item -Type Directory "$work/assets").FullName
+    $setup = "$output/$stem-Setup.exe"
+    $zip = "$output/$stem.zip"
+    Invoke-WebRequest "$api/actions/artifacts/$ArtifactId/zip" -Headers $headers -OutFile "$work/build.zip"
+    if ("sha256:$((Get-FileHash "$work/build.zip").Hash)" -ne $artifact.digest) { throw '构建归档摘要错误。' }
+    $archive = [IO.Compression.ZipFile]::OpenRead("$work/build.zip")
+    try {
+        if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne "$stem.zip") { throw '构建文件名错误。' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.Entries[0], "$work/input.zip")
+    } finally { $archive.Dispose() }
+    & $Python -X utf8 next/tests/windows_package.py "$work/input.zip"
+    [IO.Compression.ZipFile]::ExtractToDirectory("$work/input.zip", $app)
+    if ((Get-AuthenticodeSignature "$app/Device/node.exe").Status -ne 'Valid') { throw 'Node.js 签名无效。' }
+    $changed = @{}
+    foreach ($name in 'Nexus.Windows.exe','Nexus.Windows.dll','Nexus.Core.dll') {
+        $file = "$app/$name"
+        if ((Get-Item $file).VersionInfo.ProductVersion -cne "$version+$commit") { throw "内部版本或提交不符 $name" }
+        Set-ProjectSignature $file
+        $changed[$name] = (Get-FileHash $file).Hash
+    }
+    $index = "$app/Nexus.files.sha256"
+    $rows = Get-Content $index | ForEach-Object {
+        $name = $_.Substring(66)
+        if ($changed.ContainsKey($name)) { "$($changed[$name])  $name" } else { $_ }
+    }
+    [IO.File]::WriteAllText($index, ($rows -join "`n") + "`n", [Text.UTF8Encoding]::new($true))
+    [IO.Compression.ZipFile]::CreateFromDirectory($app, $zip)
+    & $Python -X utf8 next/tests/windows_package.py $zip
+    & $MakeNsis /INPUTCHARSET UTF8 /V2 /WX "/DVERSION=$version" "/DPAYLOAD=$app" "/DOUTPUT=$setup" scripts/windows-setup.nsi
+    Set-ProjectSignature $setup
+    & $SevenZip x $setup "-o$work/extracted" -y
+    $extracted = Join-Path "$work/extracted" '$PLUGINSDIR/WSNexus'
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/expanded")
+    function Get-PayloadHashes([string]$folder) {
+        Get-ChildItem $folder -Recurse -File -Force | ForEach-Object {
+            "$([IO.Path]::GetRelativePath($folder, $_.FullName)) $((Get-FileHash -LiteralPath $_.FullName).Hash)"
+        }
+    }
+    if (Compare-Object (Get-PayloadHashes "$work/expanded") (Get-PayloadHashes $extracted) -CaseSensitive) {
+        throw '安装器与 ZIP 内容不一致。'
+    }
+    $sums = foreach ($file in $setup,$zip) {
+        "$((Get-FileHash $file).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"
+    }
+    [IO.File]::WriteAllText("$output/SHA256SUMS.txt", ($sums -join "`n") + "`n")
+    & ./scripts/check-windows-install.ps1 "$work/expanded"
+    Write-Host "正式安装文件 $output"
+    if (!$Publish) { return }
+
+    $plan = Get-ReleasePlan $commit
+    $draft = Invoke-RestMethod "$api/releases" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ($plan | ConvertTo-Json)
+    Write-Host "待发布草稿 $($draft.id)"
+    foreach ($file in (Get-Item $setup,$zip,"$output/SHA256SUMS.txt")) {
+        $url = "https://uploads.github.com/repos/$repo/releases/$($draft.id)/assets?name=$($file.Name)"
+        $mime = switch ($file.Extension) { '.zip' {'application/zip'} '.txt' {'text/plain'} '.exe' {'application/octet-stream'} }
+        $asset = Invoke-RestMethod $url -Headers $headers -Method Post -ContentType $mime -InFile $file.FullName
+        if ($asset.digest -ne "sha256:$((Get-FileHash $file.FullName).Hash)") { throw '上传摘要不符。' }
+    }
+    $draft = Invoke-RestMethod "$api/releases/$($draft.id)" -Headers $headers
+    $proof = Get-ReleaseProof $plan $draft
+    foreach ($asset in $draft.assets) {
+        $copy = "$work/download-$($asset.name)"
+        Invoke-WebRequest "$api/releases/assets/$($asset.id)" -Headers ($headers + @{Accept='application/octet-stream'}) -OutFile $copy
+        if ("sha256:$((Get-FileHash $copy).Hash)" -ne $asset.digest -or
+            (Get-FileHash $copy).Hash -ne (Get-FileHash "$output/$($asset.name)").Hash) { throw '下载校验失败。' }
+    }
+    $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+    try {
+        $approval = [Convert]::ToBase64String($key.SignData($proof, 'SHA256', [Security.Cryptography.RSASignaturePadding]::Pss))
+    } finally { $key.Dispose() }
+    Assert-ReleaseSignature $pin $proof $approval
+    $request = @{ ref = 'main'; inputs = @{ draft = "$($draft.id)"; approval = $approval } }
+    Invoke-RestMethod "$api/actions/workflows/publish-stable.yml/dispatches" -Headers $headers -Method Post -ContentType 'application/json' -Body ($request | ConvertTo-Json)
+    Write-Host "已提交正式发布请求，请查看 https://github.com/$repo/actions/workflows/publish-stable.yml"
+} finally { Pop-Location }

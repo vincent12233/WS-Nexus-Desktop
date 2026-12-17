@@ -1,0 +1,80 @@
+#requires -Version 7.4
+# Shared by the signing workstation and the main-only GitHub publisher.
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$ProgressPreference = 'SilentlyContinue'
+$repo = 'vincent12233/WS-Nexus-Desktop'
+$api = "https://api.github.com/repos/$repo"
+$pin = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+    (Resolve-Path "$PSScriptRoot/../Assets/ReleaseSigner.cer").Path)
+$number = '(0|[1-9][0-9]{0,4})'
+$stablePattern = "\A$number\.$number\.$number\z"
+
+function Get-StableVersion {
+    [xml]$props = Get-Content next/Directory.Build.props -Raw
+    $version = $props.Project.PropertyGroup.Version
+    $lock = Get-Content next/ui/package-lock.json -Raw | ConvertFrom-Json -AsHashtable
+    $plist = [xml](Get-Content next/Mac/Info.plist -Raw)
+    $mac = $plist.SelectSingleNode("//key[text()='CFBundleShortVersionString']/following-sibling::string[1]").InnerText
+    $versions = @($mac, $lock.version, $lock.packages[''].version,
+        (Get-Content next/ui/package.json -Raw | ConvertFrom-Json).version)
+    if ($version -cnotmatch $stablePattern -or @($versions -cne $version).Count) {
+        throw '请统一 Windows、界面、锁文件和 Mac 的三段式正式版本号。'
+    }
+    return $version
+}
+
+function Assert-NewVersion([string]$version, [string]$latest) {
+    if ($version -cnotmatch $stablePattern -or !$latest.StartsWith('v') -or
+        $latest.Substring(1) -cnotmatch $stablePattern -or
+        [version]$version -le [version]$latest.Substring(1)) {
+        throw "只能发布高于 $latest 的新正式版。"
+    }
+}
+
+function Get-ReleasePlan([string]$commit) {
+    $version = Get-StableVersion
+    $main = Invoke-RestMethod "$api/branches/main" -Headers $headers
+    if ($commit -cnotmatch '\A[0-9a-f]{40}\z' -or $main.commit.sha -cne $commit) { throw '请使用最新 main。' }
+    $latest = Invoke-RestMethod "$api/releases/latest" -Headers $headers
+    Assert-NewVersion $version $latest.tag_name
+    $tag = "v$version"
+    $existing = Invoke-WebRequest "$api/git/ref/tags/$tag" -Headers $headers -SkipHttpErrorCheck
+    if ($existing.StatusCode -ne 404) { throw "标签 $tag 已存在或无法核实，禁止覆盖。" }
+    $stem = "WS-Nexus-$version-Windows-x64"
+    return @{
+        tag_name = $tag
+        target_commitish = $commit
+        name = "WS Nexus $version 正式版 · Windows x64"
+        body = "适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先备份资料并完全退出旧版。下载 $stem-Setup.exe，核对 SHA256SUMS.txt 后安装。也可完整解压 ZIP，运行 Install.cmd。项目使用自签名证书并附时间戳，Windows 可能提示未知发布者。请保留系统保护设置。"
+        draft = $true
+        prerelease = $false
+    }
+}
+
+function Get-ReleaseProof($plan, $draft) {
+    foreach ($key in $plan.Keys) {
+        if ($draft.$key -cne $plan[$key]) { throw "草稿字段不符 $key" }
+    }
+    $stem = 'WS-Nexus-' + $plan.tag_name.Substring(1) + '-Windows-x64'
+    $names = @("$stem-Setup.exe", "$stem.zip", 'SHA256SUMS.txt')
+    if ($draft.assets.Count -ne $names.Count) { throw '发布附件数量错误。' }
+    $lines = @('WS-Nexus-Desktop/stable/v1', $repo, $draft.id, $plan.tag_name, $plan.target_commitish)
+    foreach ($name in $names) {
+        $items = @($draft.assets | Where-Object { $_.name -ceq $name })
+        if ($items.Count -ne 1 -or $items[0].state -cne 'uploaded' -or
+            $items[0].digest -cnotmatch '\Asha256:[0-9a-f]{64}\z' -or $items[0].size -le 0) {
+            throw "正式版附件缺失或异常 $name"
+        }
+        $lines += "$name $($items[0].digest)"
+    }
+    return ,([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))
+}
+
+function Assert-ReleaseSignature($certificate, [byte[]]$proof, [string]$signature) {
+    $key = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificate)
+    try {
+        if (!$key.VerifyData($proof, [Convert]::FromBase64String($signature), 'SHA256',
+                [Security.Cryptography.RSASignaturePadding]::Pss)) { throw '发布授权签名无效。' }
+    } finally { $key.Dispose() }
+}

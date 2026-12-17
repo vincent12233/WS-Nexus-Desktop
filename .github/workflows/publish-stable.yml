@@ -1,0 +1,50 @@
+name: Publish stable Windows release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: 由本机正式发布脚本提供的草稿 ID
+        required: true
+        type: string
+      approval:
+        description: 本机对提交和全部附件摘要的签名
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: ws-nexus-stable-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./scripts/check-release-policy.ps1
+
+  publish:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vincent12233/WS-Nexus-Desktop' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft }}
+          APPROVAL: ${{ inputs.approval }}
+        run: ./scripts/publish-stable.ps1

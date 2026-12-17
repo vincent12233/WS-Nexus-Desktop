@@ -1,46 +1,27 @@
-# 桌面版打包和发布
+# 正式版发布
 
-## Windows 手动安装版 0.2.27
+GitHub Releases 仅发布正式版，标签固定为 `v主版本.次版本.修订号`。禁止发布候选版、预发布版、测试版或开发包。版本必须高于当前 Latest，已有标签及已发布附件不得覆盖。失败时停止，修复后再发布。
 
-[正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/tag/v0.2.27) 使用 [Windows 原生构建](https://github.com/vincent12233/WS-Nexus-Desktop/actions/runs/50123370456) 的 Release 输出。应用源码提交为 `be3722788fac88609fee4c8f87ad3b8da8a1ddb0`，GitHub 构建归档 SHA-256 为 `4b9ab5eb643ff75d18183f77430ccb38f8d744e1d20681ce4842c94f797bb099`。
+## 发布 Windows x64 更新
 
-主程序、Nexus.Windows.dll 和 Nexus.Core.dll 使用与仓库 `Assets/ReleaseSigner.cer` 匹配的项目自签名证书签名，使用 DigiCert RFC 3161 时间戳。签名后重新计算 `Nexus.files.sha256`，用 [NSIS 安装脚本](../scripts/windows-setup.nsi) 封装同一份目录并为安装器签名。安装器和 ZIP 解出的 533 个文件逐字节一致。签名后在 Windows 11 x64 上完成隔离安装、启动、同版切换与回退，清单 SHA-256 为 `A7C3D14B413AF7A286225E6CE992994D66B3B6A09A13E02A84CE6AD10602C13E`。
+1. 在同一个提交中同步 `next/Directory.Build.props`、`next/ui/package.json`、`next/ui/package-lock.json`（根版本及空包名的版本）和 `next/Mac/Info.plist` 的产品版本号，例如 `0.2.28`。合入 main 后，不要预先创建标签。
+2. 在 [内部构建](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/packages.yml) 选择 main、Windows。等构建成功，记录 `Build-Windows-X64` 的数字归档 ID。构建任务仅有源码读取权限。归档保留 7 天，不会出现在 Releases。
+3. 在 Windows 11 x64 签名机的干净 main 目录执行下方命令。使用 PowerShell 7.4+、Python 3.11+、Windows SDK SignTool、NSIS 3.13、7-Zip 和 WebView2。当前用户个人证书库需有与 `Assets/ReleaseSigner.cer` 匹配的项目证书和私钥。通过 Git Credential Manager 登录，或在进程中提供具有仓库内容和 Actions 写入权限的 `GH_TOKEN`。不要上传私钥或提交凭据。
 
-此版仅供 GitHub 手动下载安装。证书不具备公共信任链，时间戳不改变发布者信任状态。未生成 `update-next.json`，未变更客户端的更新源、签名验证或系统信任设置。下文保留历史构建方式和受信任签名的发布流程。
-
-## Windows 自签名测试包
-
-本仓库的 `v0.2.27-rc.2` 使用独立的测试证书。客户端仍按原有公钥和地址核验正式更新。预发布不生成 `update-next.json`，也不修改系统证书库。
-
-### 在 GitHub Actions 中打包
-
-1. 先用下方的 **Build desktop installers** 在 main 上选择 Windows 构建。记录成功运行的提交 SHA 和 Windows 产物 ID。
-2. 为这个提交创建 `v<版本>-rc.<正整数>` 标签。新建空的预发布草稿，目标指定相同的完整提交 SHA。
-3. 在 main 上运行 [Stage self-signed Windows preview](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/windows-preview.yml)，输入草稿 ID 与 Windows 产物 ID。脚本校验来源、提交、版本、工作流结果和文件摘要，上传安装器、完整 ZIP 和 SHA256SUMS.txt。它只写草稿，并从草稿重新下载签名 ZIP，在 Windows 上校验摘要和运行三次隔离启动。安装、切换或回退失败时请保留草稿排查。
-4. 重新下载核对签名、摘要和安装内容。每次打包生成的证书不同，发布说明应使用这次成品的指纹。保留预发布标志，避免把测试包设为正式更新。
-
-### 在本机打包
-
-在 Linux 准备 Python 3.11 或更高版本、OpenSSL 3、osslsigncode 2.9 和支持 amd64 Unicode 的 NSIS 3.11。使用下文 Windows 流程生成的原始未签名 ZIP，在仓库根目录执行下列命令。输出目录必须为新目录。
-
-```sh
-python3 scripts/windows-preview.py dist/WS-Nexus-0.2.27-Windows-x64.zip preview --rc 2
-(cd preview && sha256sum -c SHA256SUMS.txt)
+```powershell
+./scripts/release-windows.ps1 -ArtifactId $ArtifactId -SignTool $SignTool -MakeNsis $MakeNsis -SevenZip $SevenZip -Python $Python -Publish
 ```
 
-每次构建生成一张有效期 90 天的自签名测试证书。脚本给三个应用文件签名，刷新安装清单，再生成并签名当前用户安装器。安装器只解压程序并等待 `Nexus.Windows.exe --install-local` 返回。取消与完成均可能返回 0，应以客户端提示为准。退出构建时清理临时私钥。重新构建后必须使用新的预发布序号并重新校验和验收。
+省略 `-Publish` 时只在本机生成正式安装文件，不创建草稿或发布。各工具变量使用可执行文件的完整路径。签名脚本核对构建来源、提交、版本和摘要，签名并申请时间戳，比较安装器与 ZIP 的内容，然后以临时资料检查安装、启动、同版切换与回退。
 
-## 开发验收包
+4. 指定 `-Publish` 后，脚本新建非公开草稿，上传安装器、完整 ZIP 和 SHA256SUMS.txt，回下载校验，并在本机为提交、草稿 ID 和三个附件摘要签名。它自动触发 [正式发布](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/publish-stable.yml)。如果上传失败，检查并处理遗留草稿，切勿从网页直接发布。
+5. 等待发布任务成功，再核对 [Latest](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)。云端只验证签名和元数据，不执行草稿程序。仅当 main 未变、附件与签名一致且版本仍可用时，才设置 `draft=false`、`prerelease=false` 和 `make_latest=true`。普通推送仅检查发布规则，不会发布软件。
 
-进入仓库的 [Actions → Build desktop installers](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/packages.yml)，点「Run workflow」，选择已核对的分支。可选全部、Windows、两种 macOS，或仅 Apple 芯片、仅 Intel。任务按需启动 Windows x64、Apple 芯片和 Intel Mac 三个原生构建环境。各项通过后可从任务下方下载对应的开发包。构建归档保留 7 天，外层 Actions 压缩包须先解压一次。
+[标签保护规则](https://github.com/vincent12233/WS-Nexus-Desktop/rules/29840381) 拦截常见非正式标签。GitHub 网页仍允许有写权限的人手动设置发布类型，请统一使用以上流程。可在仓库根目录执行 `./scripts/check-release-policy.ps1` 离线检查规则。
 
-工作流只读源码，使用固定版本的 GitHub 官方动作。它不访问签名私钥或提交公证。Windows 开发包无正式签名，Mac 开发包使用本机临时签名。请在独立环境用虚构资料检查，系统拦截时保留原有保护设置。不要把开发包当作正式更新推送。
+## 其他分发方式
 
-### 把开发包放入私有草稿
-
-此旧流程仅在私有仓库执行，公开仓库会跳过。它需要版本匹配的图解和三份开发包。使用本版标签，例如 `v0.2.18-preview.1`，把目标设置为当前 main 的完整提交号。在 [Actions → Attach development packages to a private draft](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/stage-preview.yml) 填入草稿数字 ID 与三个原生构建的产物 ID。
-
-脚本核对构建来自本仓库、所用源码与当前提交一致、文件名及 GitHub 摘要匹配，才会上传 ZIP、两个 DMG、图解和摘要。重复执行会跳过相同文件，遇到同名内容变化则停止。工作流不会发布草稿，也不会替换已发布的附件。
+本流程仅适用于 Windows x64 手动安装版。应用内更新和 macOS 公证需要各自的签名条件，不在此流程中发布。
 
 ## 在受控电脑生成正式包
 
@@ -71,9 +52,10 @@ bash scripts/macos-package.sh --official
 
 脚本通过 `MAC_SIGN_IDENTITY` 和 `MAC_NOTARY_PROFILE` 指定钥匙串里的身份和配置名称。它为应用和 DMG 签名、请求 Apple 公证并装订票据，检查签名、挂载镜像和演示工作区。确认 Apple 芯片版与 Intel 版分别通过真正安装、启动、旧库读取、系统权限和退出测试。
 
-## 核对 GitHub Release
+## Windows 手动安装版 0.2.27
 
-- 先建草稿。开发包的标签单独使用 `v<版本>-preview.<序号>`，勾选预发布，不附带正式更新清单。草稿不会被桌面自动检查选中。
-- 准备正式版时使用独立草稿和准确标签 `v<版本>`，目标为已验收源码的提交。附上签名后的 Windows ZIP、对应的 `update-next.json`、两个已公证的 DMG、操作指南 PDF 与同批文件的 `SHA256.txt`。不要替换同名已发布文件。
-- 用受控电脑重新下载草稿附件，校验 SHA-256 和签名，复核应用版本、操作指南及下载权限。确认正式验收通过后再发布，取消预发布标志。私有仓库的附件需使用有权限的账号访问。Windows 内的版本检查只需具备该仓库内容读取权限的凭据。
-- 发布后用上一版核对版本发现、更新签名、确认下载和取消。停止分发时撤回异常发布，保留已知正常包及加密备份。应用不会自动安装或回退资料库。
+[正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/tag/v0.2.27) 使用 [Windows 原生构建](https://github.com/vincent12233/WS-Nexus-Desktop/actions/runs/50123370456) 的 Release 输出。应用源码提交为 `be3722788fac88609fee4c8f87ad3b8da8a1ddb0`，GitHub 构建归档 SHA-256 为 `4b9ab5eb643ff75d18183f77430ccb38f8d744e1d20681ce4842c94f797bb099`。
+
+主程序、Nexus.Windows.dll 和 Nexus.Core.dll 使用与仓库 `Assets/ReleaseSigner.cer` 匹配的项目自签名证书签名，使用 DigiCert RFC 3161 时间戳。签名后重新计算 `Nexus.files.sha256`，用 [NSIS 安装脚本](../scripts/windows-setup.nsi) 封装同一份目录并为安装器签名。安装器和 ZIP 解出的 533 个文件逐字节一致。签名后在 Windows 11 x64 上完成隔离安装、启动、同版切换与回退，清单 SHA-256 为 `A7C3D14B413AF7A286225E6CE992994D66B3B6A09A13E02A84CE6AD10602C13E`。
+
+此版仅供 GitHub 手动下载安装。证书不具备公共信任链，时间戳不改变发布者信任状态。未生成 `update-next.json`，未变更客户端的更新源、签名验证或系统信任设置。

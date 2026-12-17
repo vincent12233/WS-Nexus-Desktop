@@ -17,7 +17,7 @@ internal sealed partial class DesktopApp
     {
         var info = new ProcessStartInfo(exe,"--check-startup")
         {
-            WorkingDirectory=Path.GetDirectoryName(exe)!, UseShellExecute=false
+            WorkingDirectory=Path.GetDirectoryName(exe)!, UseShellExecute=false, RedirectStandardOutput=true
         };
         info.Environment["WSNEXUS_QA_ONLY"] = "1";
         info.Environment.Remove("WSNEXUS_CHECK_ID");
@@ -28,8 +28,11 @@ internal sealed partial class DesktopApp
             info.Environment["WSNEXUS_CHECK_ID"] = info.Environment["WSNEXUS_INSTALL_PROBE"] = id;
         }
         using var child = Process.Start(info)!;
+        var output = child.StandardOutput.ReadToEndAsync();
         if (!child.WaitForExit(150000)) throw new InvalidDataException("本机检查超时，未切换版本。请关闭检查窗口并重试。");
         RequireExited();
+        if (child.ExitCode==70 && temp==null && output.Wait(1000) && output.Result.Trim() is {Length: >0} stage)
+            throw new InvalidDataException($"本机检查未通过（70）。启动失败于 {stage}。");
         return child.ExitCode;
     }
 

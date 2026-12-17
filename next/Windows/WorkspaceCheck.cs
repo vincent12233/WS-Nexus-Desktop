@@ -27,7 +27,7 @@ internal static class WorkspaceCheck
         DirectoryInfo? root = null;
         try
         {
-            root = Directory.CreateTempSubdirectory("WSNexus-Check-");
+            root = Directory.CreateTempSubdirectory("nc-");
             string folder = Path.Combine(root.FullName, "a");
             var credentials = new { password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)) };
             string marker = Guid.NewGuid().ToString("N");
@@ -118,7 +118,7 @@ internal static class WorkspaceCheck
     }
 
     // The launcher supplies only a random numeric suffix. Never overwrite an existing report.
-    public static void Report(int code, Version? webView)
+    public static void Report(int code, Version? webView, string? launchError = null)
     {
         var id = Environment.GetEnvironmentVariable("WSNEXUS_CHECK_ID");
         if (id is not {Length: > 0 and <= 20} || !id.All(char.IsAsciiDigit)) return;
@@ -138,7 +138,7 @@ internal static class WorkspaceCheck
             {
                 using var result = new FileStream(Path.Combine(Path.GetTempPath(), $"WS-Nexus-probe-{id}.json"),
                     FileMode.CreateNew,FileAccess.Write,FileShare.None);
-                JsonSerializer.Serialize(result,new {code,webView,version=typeof(WorkspaceCheck).Assembly.GetName().Version,
+                JsonSerializer.Serialize(result,new {code,webView,launchError,version=typeof(WorkspaceCheck).Assembly.GetName().Version,
                     schema=DesktopSession.SchemaVersion});
                 return;
             }
@@ -148,6 +148,7 @@ internal static class WorkspaceCheck
             text.WriteLine($"WS Nexus {typeof(WorkspaceCheck).Assembly.GetName().Version?.ToString(3)} · 本机检查");
             text.WriteLine($"Windows 版本号 {Environment.OSVersion.Version.Build} · WebView2 {webView?.ToString() ?? "未获取"}");
             text.WriteLine(code==0 ? "全部通过，可以打开 Nexus.Windows.exe。" : $"检查未完成，返回码 {code}。");
+            if (launchError!=null) text.WriteLine($"启动失败于 {launchError}");
             if (code!=0 && !checks.Any(c=>c.Code==code)) return;
             foreach (var check in checks)
             {

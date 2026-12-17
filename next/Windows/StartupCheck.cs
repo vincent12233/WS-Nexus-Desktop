@@ -9,12 +9,18 @@ internal sealed partial class DesktopApp
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBox(nint owner, string text, string caption, uint type);
 
+    // Only fixed stage names and HRESULTs may leave the startup check process.
+    private static string launchStage = "WinUI";
+    private static string? launchError;
+
     private static void LaunchFailed(WorkspaceScope scope, Exception error)
     {
         Environment.ExitCode = 70;
-        if (!scope.StartupCheck)
-            MessageBox(0, $"无法创建桌面窗口。请将整个压缩包解压到新文件夹，并检查 Windows 11 x64 版本。\n错误代码 0x{error.HResult:X8}",
-                "WS Nexus", 0x10);
+        launchError = $"{launchStage} (0x{error.HResult:X8})";
+        if (scope.StartupCheck)
+            Console.WriteLine(launchError);
+        else
+            MessageBox(0, $"无法创建桌面窗口。请检查 Windows 版本和安装包完整性。\n{launchError}", "WS Nexus", 0x10);
     }
 
     // Run only on explicit --check-startup. The first button depends on a session.status

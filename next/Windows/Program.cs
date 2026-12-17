@@ -4,13 +4,21 @@ using Microsoft.Windows.AppLifecycle;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.XamlTypeInfo;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Windows.Storage.Pickers;
 
 namespace Nexus.Windows;
 
-internal sealed partial class DesktopApp : Application
+internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
 {
+    // This code-only application has no App.xaml compiler step to register WinUI types.
+    private readonly IXamlMetadataProvider controls = new XamlControlsXamlMetaDataProvider();
+    IXamlType IXamlMetadataProvider.GetXamlType(Type type) => controls.GetXamlType(type);
+    IXamlType IXamlMetadataProvider.GetXamlType(string name) => controls.GetXamlType(name);
+    XmlnsDefinition[] IXamlMetadataProvider.GetXmlnsDefinitions() => controls.GetXmlnsDefinitions();
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -45,7 +53,7 @@ internal sealed partial class DesktopApp : Application
         catch (Exception ex) { LaunchFailed(scope, ex); }
         finally
         {
-            if (scope.StartupCheck) WorkspaceCheck.Report(Environment.ExitCode, checkedWebView);
+            if (scope.StartupCheck) WorkspaceCheck.Report(Environment.ExitCode, checkedWebView, launchError);
         }
     }
 
@@ -94,6 +102,7 @@ internal sealed partial class DesktopApp : Application
     private async Task LaunchAsync()
     {
         var queue = DispatcherQueue.GetForCurrentThread();
+        launchStage = "AppInstance";
         instance = AppInstance.FindOrRegisterForKey("Nexus.Next." + scope.Key);
         if (!instance.IsCurrent)
         {
@@ -109,9 +118,13 @@ internal sealed partial class DesktopApp : Application
             var tag = DesktopNotices.Activation(activation.Data);
             queue.TryEnqueue(() => Activate(tag));
         };
+        launchStage = "WinUI XAML";
         Resources.MergedDictionaries.Add(new XamlControlsResources());
+        launchStage = "WebView2 control";
         browser = new WebView2 { AllowDrop = false, IsHitTestVisible = !scope.StartupCheck };
+        launchStage = "Window";
         window = new Window { Title = Title, Content = browser };
+        launchStage = "Window theme";
         colors = new WindowColors(window, browser);
         customerWindow = new CustomerWindow(window, id => Activate(null, id));
         avatarWindow = new AvatarWindow(window, ReloadAvatar);
@@ -121,6 +134,7 @@ internal sealed partial class DesktopApp : Application
         };
         window.Closed += (_, _) => ClearWindows();
         window.AppWindow.Closing += OnClosing;
+        launchStage = "Window.Activate";
         window.Activate();
         if (scope.Folder == null)
         {

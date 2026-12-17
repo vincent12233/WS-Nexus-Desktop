@@ -183,6 +183,10 @@ def check(entries, read):
         require(check_report == (b'WSNEXUS_CHECK_ID' in launcher), '启动脚本与桌面程序的检查功能版本不一致')
     indexes = ['Microsoft.UI.pri','Microsoft.UI.Xaml.Controls.pri',
                'Microsoft.WindowsAppRuntime.pri','Microsoft.Windows.Workloads.pri']
+    if 'nexus.files.sha256' in files:
+        require('resources.pri' in files, '缺少 WinUI 应用资源索引 resources.pri，请在 Windows 上构建完整安装包')
+        require(b'IXamlMetadataProvider' in code and b'XamlControlsXamlMetaDataProvider' in code,
+                '缺少 WinUI XAML 类型提供器')
     if 'resources.pri' in files:
         indexes.append('resources.pri')
     for resource in indexes:

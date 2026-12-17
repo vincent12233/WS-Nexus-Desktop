@@ -19,6 +19,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     container: debian:trixie-slim
+    outputs:
+      asset: ${{ steps.preview.outputs.asset }}
+      sha256: ${{ steps.preview.outputs.sha256 }}
     timeout-minutes: 15
     steps:
       - name: Install Debian packaging tools
@@ -30,6 +33,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Validate build, sign for testing and attach only to the draft
+        id: preview
         env:
           GH_TOKEN: ${{ github.token }}
           DRAFT: ${{ inputs.draft }}
@@ -37,3 +41,25 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python3 scripts/stage-preview.py --windows-rc
+
+  verify:
+    needs: stage
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the signed ZIP from the draft and compare its digest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ needs.stage.outputs.asset }}
+          SHA256: ${{ needs.stage.outputs.sha256 }}
+        run: |
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET" -H "Accept: application/octet-stream" > preview.zip
+          if ((Get-FileHash preview.zip).Hash -ne $env:SHA256) { throw 'Signed ZIP digest mismatch' }
+          Expand-Archive preview.zip preview
+      - name: Test installation, startup, version switch and rollback
+        shell: pwsh
+        run: ./scripts/check-windows-install.ps1 preview

@@ -26,6 +26,12 @@
            Text="缺少本地界面。请在 next/ui 下执行 npm ci 和 npm run build 后重新构建。" />
   </Target>
 
+  <!-- The unpackaged WinUI host looks for the app PRI at the publish root. -->
+  <Target Name="PublishApplicationResources" BeforeTargets="ComputeFilesToPublish" Condition="'$(OS)'=='Windows_NT'">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(TargetDir)$(AssemblyName).pri" RelativePath="resources.pri" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
   <!-- Hash only SDK publish items. A stale file beside the release must never enter the install set. -->
   <Target Name="IndexLocalInstall" AfterTargets="Publish" Condition="'$(SelfContained)'=='true' and '$(WindowsAppSDKSelfContained)'=='true'">
     <ItemGroup>

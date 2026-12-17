@@ -98,6 +98,12 @@ def main():
             subprocess.run(["gh", "release", "upload", tag, str(file), "-R", REPO], check=True)
         if assets() != expected:
             raise ValueError("Unexpected draft contents")
+        if windows_rc and os.environ.get("GITHUB_OUTPUT"):
+            name = next(f.name for f in files if f.suffix == ".zip")
+            asset = next(a for a in get(path)["assets"] if a["name"] == name)
+            with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
+                print(f"asset={int(asset['id'])}", file=outputs)
+                print(f"sha256={expected[name].removeprefix('sha256:')}", file=outputs)
         print("All draft digests match. No release has been published.")
 
 

@@ -12,6 +12,7 @@ internal sealed class InstallCheck
     string phase = "platform", manifest = "";
     Version? webView;
     int probeCode;
+    string? launchError;
 
     public int Run(Action requireExited, Func<string,string,Func<string,int>,LocalInstall> installer,
         Func<string,string,string,int> start)
@@ -34,7 +35,8 @@ internal sealed class InstallCheck
                 phase = "running";
                 requireExited();
                 phase = "temporary";
-                scratch = Directory.CreateTempSubdirectory("WSNexus-Install-");
+                // The child creates another temp directory here, then opens long SQLCipher backup names.
+                scratch = Directory.CreateTempSubdirectory("ni-");
                 Exercise(AppContext.BaseDirectory,scratch,installer,start);
                 code = 0;
             }
@@ -48,7 +50,7 @@ internal sealed class InstallCheck
             JsonSerializer.Serialize(report,new {
                 format="WSNexus.InstallCheck/1",passed=code==0,version=version.ToString(3),manifestSha256=manifest,
                 windowsBuild=Environment.OSVersion.Version.Build,architecture=RuntimeInformation.OSArchitecture.ToString(),
-                webView2=webView?.ToString(),schema=DesktopSession.SchemaVersion,mode="same-version",phase,code
+                webView2=webView?.ToString(),schema=DesktopSession.SchemaVersion,mode="same-version",phase,code,launchError
             });
             return code;
         }
@@ -78,9 +80,14 @@ internal sealed class InstallCheck
             probes++;
             string id = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)).ToString();
             probeCode = start(exe,scratch.FullName,id);
-            if (probeCode!=0) return probeCode;
-            var result = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(
-                Path.Combine(scratch.FullName,$"WS-Nexus-probe-{id}.json")));
+            var file = Path.Combine(scratch.FullName,$"WS-Nexus-probe-{id}.json");
+            if (probeCode!=0 && !File.Exists(file)) return probeCode;
+            var result = JsonElement.Parse(File.ReadAllBytes(file));
+            if (probeCode!=0)
+            {
+                if (result.TryGetProperty("launchError",out var failure)) launchError = failure.GetString();
+                return probeCode;
+            }
             var runtime = result.GetProperty("webView").Deserialize<Version>();
             Require(result.GetProperty("code").GetInt32()==0 && result.GetProperty("schema").GetInt32()==schema &&
                 result.GetProperty("version").Deserialize<Version>()==version && runtime is {Major:>0});

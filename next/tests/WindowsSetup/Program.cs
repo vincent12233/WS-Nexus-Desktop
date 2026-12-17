@@ -193,22 +193,23 @@ Console.WriteLine("隔离启动、临时加密库、自动备份、恢复及草�
 var original = Environment.GetEnvironmentVariable("WSNEXUS_CHECK_ID");
 try
 {
-    foreach (var code in new[]{0,71,83,85,81})
+    foreach (var code in new[]{0,70,71,83,85,81})
     {
         var suffix = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)).ToString();
         var report=Path.Combine(Path.GetTempPath(),$"WS-Nexus-check-{suffix}.txt");
         Require(!File.Exists(report));
         Environment.SetEnvironmentVariable("WSNEXUS_CHECK_ID",suffix);
-        WorkspaceCheck.Report(code,new Version(123,4));
+        WorkspaceCheck.Report(code,new Version(123,4),code==70 ? "WinUI XAML (0x80004005)" : null);
         try
         {
             var content=File.ReadAllText(report);
             Require(!content.Contains("检查客户") && !content.Contains("1202555") && !content.Contains(Path.GetTempPath()));
+            Require(content.Contains("WinUI XAML (0x80004005)")==(code==70));
             if (code==0) Require(content.Contains("全部通过") && content.Contains("自动备份") && content.Contains("恢复后") && content.Contains("到期提醒"));
             else
             {
                 var failed=File.ReadLines(report).Single(line=>line.StartsWith("未完成"));
-                Require(failed.Contains(code switch {71=>"WebView2",83=>"到期提醒",85=>"恢复前",_=>"清理"}));
+                Require(failed.Contains(code switch {70=>"Windows 窗口",71=>"WebView2",83=>"到期提醒",85=>"恢复前",_=>"清理"}));
             }
             WorkspaceCheck.Report(70,null);
             Require(File.ReadAllText(report)==content);

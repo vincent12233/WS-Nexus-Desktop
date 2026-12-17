@@ -1,0 +1,59 @@
+
+.bz .bz-filter { margin: 10px 0 }
+.bz-filter .customer-picker { position: relative }
+.bz-filter .customer-picker .find { width: min(210px,100%) }
+.bz-filter .picker-results { position: absolute; z-index: 3; width: 100% }
+.bz-filter input[type=text] { width: 150px }
+.bz-summary { background: var(--rail); border-radius: var(--radius); padding: 10px 14px; margin: 12px 0; color: var(--quiet); gap: 8px 16px }
+.bz-summary strong { color: var(--body) }
+.bz small,.bz-body small { display: block; margin-top: 3px; color: var(--quiet); font-size: 12px; font-weight: 400 }
+.bz th,.bz td,.bz-body td { padding: 8px 12px; vertical-align: middle }
+.bz td,.bz-body td { white-space: normal; min-width: 6em; max-width: 26em; overflow-wrap: anywhere }
+.bz td:has(>input[type=checkbox]),.bz th:has(>input[type=checkbox]) { width: 34px; min-width: 34px; padding-right: 0 }
+.bz td:last-child { width: 1%; min-width: 100px }
+.bz .bz-person { display: block; text-align: left; white-space: normal; min-width: 96px; overflow-wrap: anywhere }
+.bz-links { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--quiet) }
+.bz-links .icon { width: 26px; height: 26px }
+.bz td .bz-links { flex-wrap: nowrap; row-gap: 4px }
+.bz td .bz-links button { min-height: 24px }
+.bz-board { display: flex; gap: 14px; align-items: stretch; overflow: auto; padding-bottom: 12px; min-height: 320px }
+.bz-lane { flex: 1 0 226px; border-radius: 12px; padding: 12px; background: var(--rail) }
+.bz-lane h3 { display: flex; justify-content: space-between; font-size: 14px; margin: 0 4px 14px }
+.bz-lane article { border-radius: 10px; margin-top: 10px; padding: 12px; background: var(--paper); border: 1px solid var(--border); cursor: grab; font-size: 12px; overflow-wrap: anywhere }
+.bz-lane article:active { cursor: grabbing }
+.bz-lane article:hover { border-color: var(--signal) }
+.bz-lane article .link { white-space: normal; overflow-wrap: anywhere }
+.bz-lane article small { margin-block: 6px }
+.bz-lane article .bz-links { margin-top: 12px; justify-content: space-between }
+.bz-lane article select { max-width: 125px; font-size: 12px }
+.bz-body { color: var(--body); font-size: 13px }
+.bz-body .link { color: var(--accent) }
+.bz-body .module-table { max-height: 240px }
+.bz-body .customer-picker .find { margin: 0 }
+.bz-body .bz-hint { margin: 0; padding: 12px; background: var(--rail); border-radius: 8px; line-height: 1.7; overflow-wrap: anywhere }
+.bz-body .bz-hint + textarea { margin-top: 10px }
+.bz-registration > .module-table { margin: 12px 0; max-height: min(28vh,260px) }
+.bz-registration .form-grid { padding: 0; border: 0; margin: 16px 0 0; min-width: 0 }
+.bz-registration .bz-hint small { white-space: pre-wrap }
+.bz-registration .form-actions { flex-wrap: wrap }
+.bz-add { margin-top: 12px }
+.bz-add .customer-picker { position: relative }
+.bz-add .picker-results { max-height: 160px; overflow-y: auto }
+.bz-body .bz-affected { color: var(--body); background: var(--rail) }
+@container (max-width: 1100px) {
+  .bz td .bz-links { flex-wrap: wrap; width: 158px }
+}
+.bz-history { padding: 12px 0; border-bottom: 1px solid var(--border) }
+.bz-history strong { display: block; margin-top: 6px }
+.bz-history p { white-space: pre-wrap }
+.bz-issues,.bz-messages { max-height: 204px; overflow: auto; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px }
+.bz-messages label { display: flex; align-items: start; gap: 8px; margin-block: 10px; overflow-wrap: anywhere; cursor: pointer }
+.bz-messages label input { flex: none; margin-top: 5px }
+.bz-error,.bz-issues { color: var(--alert); overflow-wrap: anywhere }
+@container (max-width: 880px) {
+  .bz td .bz-links { width: 132px; column-gap: 8px }
+  .bz-filter .find,.bz-filter .customer-picker { flex: 1 1 190px }
+  .bz-filter .customer-picker .find { width: 100% }
+  .bz-filter .bz-links { gap: 5px }
+  .bz-filter input[type=date] { width: 132px }
+}

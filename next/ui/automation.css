@@ -1,0 +1,51 @@
+.automation-note { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:0 0 20px; color:var(--quiet); font-size:13px }
+.automation .module-table small { display:block; color:var(--quiet); margin-top:4px; line-height:1.5 }
+.automation .module-table small.attention { color:var(--alert) }
+.automation .auto-filing td .link+.link { margin-left:12px }
+.automation td { padding-block:10px }
+.automation .auto-actions button { display:inline-flex; min-height:24px }
+.automation .auto-actions button+button { margin-left:16px }
+.automation .template-body,.automation .batch-reason { max-width:440px; min-width:180px; white-space:pre-wrap; overflow-wrap:anywhere }
+.automation .module-split p,.automation>p { font-size:13px; line-height:1.7; color:var(--quiet) }
+.automation p[role=alert] { color:var(--alert) }
+.automation .module-split pre { font: 13px/1.6 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:0 }
+.automation .intake-file { border-top:1px solid var(--rule); margin-top:24px; padding-top:24px }
+.automation .intake-file label { position:relative; display:inline-flex; align-items:center; gap:8px; overflow:hidden }
+.automation .intake-file input[type=file] { position:absolute; inset:0; width:100%; cursor:pointer; opacity:0 }
+.automation .intake-file label:focus-within { outline:2px solid var(--signal) }
+.automation .intake-file label:has(input:disabled) { opacity:.55; cursor:default }
+.automation .automation-defaults { margin-top:22px; font-size:13px; gap:18px }
+.automation .automation-facts { border-top:1px solid var(--rule); padding-top:16px; font-size:13px; color:var(--quiet); line-height:1.65 }
+.automation .automation-facts summary { cursor:pointer; color:var(--body) }
+.automation .retry-info { background:var(--selected); border-radius:10px; padding:14px 16px; overflow-wrap:anywhere }
+.automation .retry-info h3,.automation .retry-info p { margin:0; line-height:1.8 }
+.automation .retry-info p,.automation .intake-file small { font-size:13px; overflow-wrap:anywhere }
+.automation .retry-info+.intake-file { margin-top:16px; padding-top:0; border:0 }
+.queue-bar,.queue-info { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; font-size:13px; color:var(--body) }
+.queue-bar { margin-bottom:16px }
+.queue-bar label { display:inline-flex; align-items:center; gap:6px }
+.queue-bar small,.queue-panel small { display:block; color:var(--quiet); font-size:12px; line-height:1.6 }
+.queue-info strong { color:var(--ink) }
+.automation .batch-counts { margin-bottom:16px; font-variant-numeric:tabular-nums; color:var(--quiet) }
+.automation .gap-filter { padding:12px 16px; border-radius:8px; background:var(--selected); font-size:13px }
+.automation .gap-filter span { flex:1 1 220px; color:var(--body); line-height:1.6 }
+.queue-panel { display:grid; gap:14px; font-size:13px; color:var(--body); grid-template-columns:minmax(0,1fr) }
+.queue-panel p { margin:0; line-height:1.7 }
+.queue-panel progress { width:100%; accent-color:var(--signal); height:8px }
+.queue-panel .module-table { max-height:38vh }
+.queue-panel .module-table td { white-space:normal; overflow-wrap:anywhere; line-height:1.6 }
+.queue-panel .module-table td:first-child { width:150px }
+.queue-panel .module-table td:last-child { width:210px }
+.queue-panel .form-actions { margin-top:0 }
+.capture-status { font-size:13px }
+.capture-status p { margin:14px 0; color:var(--quiet); line-height:1.65; overflow-wrap:anywhere }
+.capture-status p.attention { color:var(--alert) }
+.capture-status .capture-ack { background:var(--selected); color:var(--ink); padding:10px 14px; border-radius:8px }
+.capture-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:16px; padding-top:18px; margin-top:18px; border-top:1px solid var(--rule) }
+.capture-summary div { display:grid; justify-items:start; gap:8px }
+.capture-summary strong,.capture-summary .link { font-size:15px; font-variant-numeric:tabular-nums }
+.capture-summary small { color:var(--quiet); font-size:12px }
+.capture-status .intake-file { margin-top:16px; padding-top:16px }
+.capture-status .intake-file label { border-radius:6px }
+.capture-status .automation-facts { border:0; padding-top:0 }
+.capture-stream { max-width:240px; white-space:normal; overflow-wrap:anywhere }

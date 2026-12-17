@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><InternalsVisibleTo Include="Nexus.Checks" /><InternalsVisibleTo Include="Nexus.Windows" /></ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../Assets/ReleaseSigner.cer" LogicalName="Nexus.ReleaseSigner" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
+    <PackageReference Include="ExcelDataReader" Version="3.8.0" />
+  </ItemGroup>
+</Project>

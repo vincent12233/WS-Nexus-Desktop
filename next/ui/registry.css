@@ -1,0 +1,86 @@
+.registry .file small { white-space: normal }
+.registry .number-actions, .number-actions label, .ledger footer, .number-form footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.number-actions label { gap: 4px; cursor: pointer }
+.number-actions input { accent-color: var(--accent) }
+.registry .number-actions .link { color: var(--accent) }
+.registry .number-actions .link + .link { color: var(--alert) }
+.registry .number-actions .link:hover { text-decoration: underline }
+.registry .ledger select { color: var(--ink); background: var(--paper) }
+.registry .ledger footer, .number-form footer { justify-content: flex-end; margin-top: 16px }
+.number-form > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+.number-form label { color: var(--body); font-size: 13px }
+.number-form label:nth-child(3), .number-form label:last-child { grid-column: 1/-1 }
+.number-form input { width: 100%; margin-top: 4px; padding: 8px 10px; color: var(--ink); background: var(--rail); border-radius: var(--radius-sm) }
+.number-form input:focus { outline: 2px solid var(--accent) }
+.registry .records th { z-index: 1 }
+.registry .records tbody tr:not(.warning):is(:hover,:focus-within) { background: var(--rail) }
+.registry .records tbody tr:has(input[type=checkbox]:checked):not(.warning) { background: var(--selected) }
+.registry .records .number-actions .link { min-height: 24px }
+.registry .issue { overflow-wrap: anywhere }
+.registry .phone-text small { display: block; color: var(--quiet); font-size: 12px; font-weight: 400; letter-spacing: 0 }
+.registry .change-detail { max-width: 190px; white-space: normal; overflow-wrap: anywhere; color: var(--body); font-size: 12px }
+.registry .filters .link { margin-left: auto; color: var(--accent) }
+.registry .registry-filters,.registry .registry-actions { margin-bottom: 12px; font-size: 13px }
+.registry .registry-filters small { margin-left: auto }
+.registry .registry-filters select { max-width: 172px; text-overflow: ellipsis }
+.registry .registry-actions { background: var(--rail); padding: 8px 12px; border-radius: var(--radius) }
+.registry .ledger input[type=checkbox] { accent-color: var(--accent) }
+.registry .ledger input.control { width: 116px; padding: 4px 8px; border: 1px solid var(--rule); border-radius: 4px }
+.registry .ledger td:not(:last-child) { max-width: 240px; text-overflow: ellipsis; overflow: hidden }
+.registry .ledger .phone-text { font-variant-numeric: tabular-nums; color: var(--ink); gap: 8px }
+.registry .ledger .phone-text svg { color: var(--quiet) }
+.registry .ledger .link + .link:not(:last-child) { color: var(--accent) }
+.registry .ledger input[type=search] { width: 100% }
+.registry .source h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+.registry .source header .link { flex: none }
+.number-receipt { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 16px; padding: 14px 16px; background: var(--rail); border-left: 3px solid var(--accent); border-radius: 6px; font-size: 13px }
+.number-receipt > div { flex: 1 1 240px; display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; overflow-wrap: anywhere }
+.number-receipt span { color: var(--body) }
+.number-receipt + .ledger { margin-top: 16px }
+.number-history p { font-size: 14px }
+.number-history .module-table { max-height: 43dvh }
+.number-history td { white-space: normal; overflow-wrap: anywhere; padding-block: 8px }
+.number-history small { display: block; margin-top: 4px }
+.number-history .form-actions .link { margin-right: auto }
+.number-pager, .number-pager form { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--quiet) }
+.number-pager { margin-top: 14px; flex-wrap: wrap; justify-content: space-between }
+.number-pager .module-pager { margin: 0; display: flex; align-items: center }
+.number-pager input { width: 66px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px; color: var(--ink) }
+
+.registry .subnav .number-migrate { color:var(--plum) }
+.number-migration-head,.number-last,.number-migration .crm-db-scope strong,.number-migration .form-actions label {
+  display:flex; align-items:center; gap:8px
+}
+.number-migration-head,.number-last { margin-bottom:16px; font-size:13px; flex-wrap:wrap }
+.number-migration-head svg,.number-migration .crm-db-scope svg { color:var(--plum); width:21px; height:21px }
+.number-last { background:var(--selected); padding:10px 14px; border-radius:8px }
+.number-migration-head .link,.number-last .link { margin-left:auto }
+.number-migration .records { max-height:clamp(220px,100dvh - 390px,550px); border:1px solid var(--rule); border-radius:9px }
+.number-migration table { table-layout:fixed; white-space:normal }
+.number-migration th:last-child { width:39% }
+.number-migration td { padding-block:12px; overflow-wrap:anywhere; font-size:13px; vertical-align:top }
+.number-migration td small { white-space:normal; overflow-wrap:anywhere; display:block; margin-top:4px; line-height:1.5; color:var(--body); font-size:12px }
+.number-migration .number-actions { flex-wrap:wrap; gap:6px 12px }
+.number-migration [data-status] [data-slot] { background:var(--wash,var(--selected)); color:inherit }
+.number-migration .warning td:last-child small { color:var(--alert) }
+.number-migration input[type=checkbox] { accent-color:var(--accent) }
+.number-migration>.form-actions label { margin-right:auto; font-size:13px }
+@media(max-width:700px) {
+  .registry .subnav { gap:8px; justify-content:space-between }
+  .registry .subnav button { font-size:13px; gap:3px }
+  .number-migration .records { max-height:clamp(180px,100dvh - 466px,480px) }
+  .number-migration table,.number-migration tbody { display:block }
+  .number-migration thead { position:absolute; clip-path:inset(100%); width:1px; height:1px; overflow:hidden }
+  .number-migration tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border-bottom:1px solid var(--rule) }
+  .number-migration td { display:block; height:auto; border:0; padding:10px }
+  .number-migration td:last-child { grid-column:1/-1; padding-top:0 }
+}
+@media(max-width:440px) {
+  .registry .number-migrate svg { display:none }
+  .registry .subnav button { font-size:12px }
+}

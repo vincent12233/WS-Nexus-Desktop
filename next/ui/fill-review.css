@@ -1,0 +1,19 @@
+.fill-list { min-width:0; border:1px solid var(--rule); border-radius:10px; overflow:auto; max-height:45dvh; scrollbar-width:thin }
+.fill-list>* { padding:14px 16px }
+.fill-list>*+* { border-top:1px solid var(--rule) }
+.fill-candidate { display:grid; grid-template-columns:16px minmax(0,1fr); gap:12px }
+.fill-candidate input { margin-top:4px }
+.fill-candidate:has(:enabled) label { cursor:pointer }
+.fill-candidate:has(:checked) { background:var(--selected) }
+.fill-line { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; color:var(--body); font-size:13px }
+.fill-line strong { color:var(--ink); font-size:14px }
+.fill-line b { color:var(--accent) }
+.fill-line .link,.fill-line b:last-child,.fill-batch .status:last-child { margin-left:auto }
+.fill-evidence { margin-top:8px; font-size:13px; line-height:1.7; user-select:text; white-space:pre-wrap }
+.fill-evidence span { color:var(--quiet); margin-right:12px }
+.fill-candidate small,.fill-list+.form-actions small { white-space:normal }
+.fill-list+.form-actions small { margin:0 auto 0 0 }
+@media(max-width:600px) {
+  .fill-list>* { padding:10px }
+  .fill-line b:last-child { flex-basis:100% }
+}

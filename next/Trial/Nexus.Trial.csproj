@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../Core/Nexus.Core.csproj" />
+    <EmbeddedResource Include="../ui/dist/WS-Nexus.html" LogicalName="WS-Nexus.html" />
+    <EmbeddedResource Include="../ui/dist/WS-Nexus-Mobile.html" LogicalName="WS-Nexus-Mobile.html" />
+  </ItemGroup>
+</Project>

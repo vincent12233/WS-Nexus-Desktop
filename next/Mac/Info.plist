@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>app.wsnexus.next</string>
+    <key>CFBundleExecutable</key><string>WSNexus</string>
+    <key>CFBundleIconFile</key><string>WSNexus.icns</string>
+    <key>CFBundleName</key><string>WS Nexus</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.2.27</string>
+    <key>CFBundleVersion</key><string>28</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>点击录音后使用麦克风录制语音。录音供本机预览，确认后保存在本机资料库。</string>
+</dict>
+</plist>

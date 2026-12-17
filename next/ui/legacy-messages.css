@@ -1,0 +1,34 @@
+.legacy-messages { font-size:14px; overflow-wrap:anywhere }
+.legacy-messages>.toolbar,.legacy-messages .old-conversations .toolbar { margin:14px 0; justify-content:space-between }
+.legacy-messages .crm-legacy-db p { margin:14px 0 }
+.legacy-messages .crm-legacy-db .form-actions { margin-top:16px }
+.legacy-messages .records { max-height:clamp(160px,100dvh - 536px,420px) }
+.legacy-messages table { table-layout:fixed }
+.legacy-messages td { white-space:normal; overflow-wrap:anywhere; padding-block:8px }
+.legacy-messages th:first-child,.legacy-messages th:nth-child(2) { width:30% }
+.legacy-messages .records .link { color:var(--accent) }
+.old-conversations p[role=status],.old-recipient { display:flex; align-items:center; gap:12px; font-size:13px; padding:12px 14px; background:var(--selected); border-radius:9px }
+.old-conversations p svg,.old-recipient svg { width:23px; height:23px; color:var(--accent); flex:none }
+.old-recipient small { margin:3px 0 0 }
+.old-recipient>small { margin-left:auto }
+.old-lines { margin:14px 0; max-height:clamp(190px,100dvh - 460px,520px); overflow:auto; border-block:1px solid var(--rule) }
+.old-lines article { padding:12px 6px }
+.old-lines article + article { border-top:1px solid var(--rule) }
+.old-lines article>div,.old-lines label,.old-approval,.old-approval label { display:flex; align-items:center; gap:8px; font-size:13px }
+.old-lines article>div>:last-child { margin-left:auto }
+.old-lines b { color:var(--accent); background:var(--selected); padding:3px 7px; border-radius:5px }
+.old-lines [data-out=true] b { color:var(--plum); background:var(--blush) }
+.old-lines time,.old-lines [data-disabled=true] p { color:var(--quiet) }
+.old-lines article p { white-space:pre-wrap; margin:8px 0 0; line-height:1.6 }
+.old-approval { flex-wrap:wrap; gap:12px 24px; margin:16px 0 }
+.legacy-messages input[type=checkbox] { accent-color:var(--accent) }
+@media (max-width:650px) {
+  .old-conversations th,.old-conversations td { padding-inline:4px }
+  .old-conversations td button { white-space:normal }
+  .legacy-messages th:first-child { width:22% }
+  .legacy-messages th:nth-child(2) { width:36% }
+  .old-recipient { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 10px }
+  .old-recipient>small { margin:0; grid-column:2 }
+  .old-lines article>div { flex-wrap:wrap; gap:4px }
+  .old-lines time { font-size:12px }
+}

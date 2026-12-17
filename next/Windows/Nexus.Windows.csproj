@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.22621.57</WindowsSdkPackageVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <SelfContained>false</SelfContained>
+    <ApplicationIcon>../../Assets/WSNexus.ico</ApplicationIcon>
+    <ApplicationManifest>../../app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.4" />
+    <ProjectReference Include="../Core/Nexus.Core.csproj" />
+    <Compile Include="../../GroupPipeProtocol.cs" Link="GroupPipeProtocol.cs" />
+    <None Update="Check-Startup.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Install.cmd;Rollback.cmd;Check-Install.cmd" CopyToPublishDirectory="PreserveNewest" Condition="'$(SelfContained)'=='true' and '$(WindowsAppSDKSelfContained)'=='true'" />
+    <EmbeddedResource Include="../ui/dist/WS-Nexus.html" LogicalName="WS-Nexus.html" />
+  </ItemGroup>
+
+  <Target Name="CheckDesktopUI" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('../ui/dist/WS-Nexus.html')"
+           Text="缺少本地界面。请在 next/ui 下执行 npm ci 和 npm run build 后重新构建。" />
+  </Target>
+
+  <!-- Hash only SDK publish items. A stale file beside the release must never enter the install set. -->
+  <Target Name="IndexLocalInstall" AfterTargets="Publish" Condition="'$(SelfContained)'=='true' and '$(WindowsAppSDKSelfContained)'=='true'">
+    <ItemGroup>
+      <_SetupFile Include="@(ResolvedFileToPublish->'$(PublishDir)%(RelativePath)')" />
+    </ItemGroup>
+    <GetFileHash Files="@(_SetupFile)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="_SetupHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(PublishDir)Nexus.files.sha256" Lines="@(_SetupHash->'%(FileHash)  %(RelativePath)')" Overwrite="true" Encoding="UTF-8" />
+  </Target>
+  <Import Project="../Device/Device.targets" />
+</Project>

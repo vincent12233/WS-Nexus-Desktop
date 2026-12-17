@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Windows/NoticeRoutes.cs" Link="NoticeRoutes.cs" />
+    <ProjectReference Include="../Core/Nexus.Core.csproj" />
+  </ItemGroup>
+</Project>

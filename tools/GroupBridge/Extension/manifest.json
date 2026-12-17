@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "WS Nexus · 单群目录",
+  "version": "1.0.2",
+  "action": {"default_title": "WS Nexus · 等待 WhatsApp Web 测试群"},
+  "description": "向本机 WS Nexus 测试工作区同步指定群组的名称和稳定编号。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAovvavho6sp57JVWf5SevKqmdadf2qA8RAhRjhEG/SfHAYI4we3l8vpnqwMeATVQTMLivWqdEIL1GT08SWZo4ki5d+GYQcooY1QKweFzwAPqT0Zqjl2q9+Ve12YLVKCuV3ZZ8Y2w9L0tKrqk66A8pG1XJvMynnG2eAEZroqfLLrPI9NxyB1lsePE8jbfoPjhLul+Xw0pZs4aVh4swA05HLIOWhsejpCf5QMYL3QcBz5yarBxgd07HYiSfVRmFfVJIERCxiD4o2zeeIeBG331LHc704oL1YWiPt8niw+B63hh2lrJUUHh8ZFoi+c+x9aKwUkxxaJ2SKqxTA4I8Eo/bwQIDAQAB",
+  "permissions": ["nativeMessaging"],
+  "background": {"service_worker":"worker.js"},
+  "incognito": "not_allowed",
+  "content_scripts": [{"matches":["https://web.whatsapp.com/*"],"js":["catalog.js","sync.js"],"run_at":"document_idle"}]
+}

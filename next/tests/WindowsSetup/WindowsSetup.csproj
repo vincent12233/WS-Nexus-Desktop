@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Nexus.Windows</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Core/Nexus.Core.csproj" />
+    <Compile Include="../../../GroupPipeProtocol.cs" Link="GroupPipeProtocol.cs" />
+    <Compile Include="../../Windows/ChromeCatalog.cs" />
+    <Compile Include="../../Windows/InstallCheck.cs;../../Windows/LocalInstall.cs;../../Windows/NoticeRoutes.cs;../../Windows/WorkspaceCheck.cs;../../Windows/WorkspaceScope.cs" />
+  </ItemGroup>
+</Project>

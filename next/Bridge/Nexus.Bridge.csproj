@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Nexus.Core.csproj" />
+  </ItemGroup>
+  <Import Project="../Device/Device.targets" />
+</Project>

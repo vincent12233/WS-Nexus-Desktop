@@ -1,0 +1,38 @@
+name: Attach development packages to a private draft
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: GitHub 数字草稿 ID
+        required: true
+      windows:
+        description: Windows 构建产物 ID
+        required: true
+      arm64:
+        description: Apple 芯片构建产物 ID
+        required: true
+      intel:
+        description: Intel Mac 构建产物 ID
+        required: true
+permissions:
+  actions: read
+  contents: write
+concurrency: stage-preview
+jobs:
+  attach:
+    if: github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check source revisions, compare hashes and attach to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ inputs.draft }}
+          WINDOWS: ${{ inputs.windows }}
+          ARM64: ${{ inputs.arm64 }}
+          INTEL: ${{ inputs.intel }}
+        run: python3 scripts/stage-preview.py

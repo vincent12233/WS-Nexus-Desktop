@@ -1,0 +1,9 @@
+.device-portrait-toggle { flex-basis:100%; color:var(--body) }
+.device-portrait-toggle small { display:block; white-space:normal; margin:3px 0 0 22px }
+.device-person { display:grid; grid-template-columns:minmax(0,1fr); margin-bottom:4px }
+.device-person > .person,.device-person > .chat-portrait { grid-area:1 / 1; margin-bottom:0 }
+.device-person > .chat-portrait { place-self:center start; position:relative; margin-left:12px }
+.device-person > .chat-portrait:hover { outline:2px solid var(--signal); outline-offset:2px }
+.device-person:has(> .chat-portrait) .person > .avatar { visibility:hidden }
+.device-person .person i { z-index:1; pointer-events:none }
+@media(max-width:1240px) { .device-person > .chat-portrait { margin-left:8px } }

@@ -1,0 +1,28 @@
+<Project>
+  <PropertyGroup>
+    <DeviceSource>$(MSBuildThisFileDirectory)</DeviceSource>
+    <DeviceCache>$(MSBuildProjectDirectory)\obj\ws-device</DeviceCache>
+  </PropertyGroup>
+  <Target Name="RestoreDevicePackages" Inputs="$(DeviceSource)package.json;$(DeviceSource)package-lock.json" Outputs="$(DeviceCache)\node_modules\.ws-restored">
+    <MakeDir Directories="$(DeviceCache)" />
+    <Copy SourceFiles="$(DeviceSource)package.json;$(DeviceSource)package-lock.json" DestinationFolder="$(DeviceCache)" />
+    <Exec WorkingDirectory="$(DeviceCache)" Command="npm.cmd ci --omit=dev --ignore-scripts --no-bin-links --no-audit --no-fund" />
+    <Touch Files="$(DeviceCache)\node_modules\.ws-restored" AlwaysCreate="true" />
+  </Target>
+  <Target Name="GatherDeviceRuntime" DependsOnTargets="RestoreDevicePackages">
+    <ItemGroup>
+      <_WsDeviceModule Include="$(DeviceCache)\node_modules\**\*" Exclude="$(DeviceCache)\node_modules\.ws-restored" />
+      <_WsDeviceEntry Include="$(DeviceSource)archive.mjs;$(DeviceSource)auth.mjs;$(DeviceSource)directory.mjs;$(DeviceSource)members.mjs;$(DeviceSource)private-chat.mjs;$(DeviceSource)media.mjs;$(DeviceSource)chat-history.mjs;$(DeviceSource)desktop-history.mjs;$(DeviceSource)contact.mjs;$(DeviceSource)receipts.mjs;$(DeviceSource)login.mjs" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CopyDeviceRuntime" AfterTargets="Build" DependsOnTargets="GatherDeviceRuntime" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Copy SourceFiles="@(_WsDeviceEntry)" DestinationFolder="$(TargetDir)WsLogin" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_WsDeviceModule)" DestinationFiles="@(_WsDeviceModule->'$(TargetDir)WsLogin\node_modules\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishDeviceRuntime" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="GatherDeviceRuntime">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(_WsDeviceEntry)" RelativePath="WsLogin\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="@(_WsDeviceModule)" RelativePath="WsLogin\node_modules\%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

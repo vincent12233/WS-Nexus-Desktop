@@ -1,0 +1,72 @@
+.mt-stack { display: grid; gap: 14px; min-width: 0; font-size: 13px; color: var(--body) }
+.mt-stack .form-actions { margin-top: 4px }
+.mt-stack label { overflow-wrap: anywhere }
+.mt-stack input[type=file] { width: 100%; margin-block: 6px }
+.mt-stack p { margin: 0; line-height: 1.75 }
+.mt-stack code, .mt code { font: 12px ui-monospace,monospace; overflow-wrap: anywhere; user-select: text }
+.mt-hint { color: var(--quiet); font-size: 13px; line-height: 1.75 }
+.mt-error { color: var(--alert); background: var(--tint); border-radius: 8px; padding: 10px 14px; line-height: 1.7 }
+.mt-verify { grid-template-columns: minmax(0,1fr) }
+.mt-verified { display: grid; gap: 7px; background: var(--tint); border-radius: 10px; padding: 14px 16px }
+.mt-verified strong { color: var(--signal); font-size: 15px }
+.mt-verified small { color: var(--quiet); font-size: 12px; line-height: 1.6 }
+.mt-verify code { display: block; margin-top: 6px; line-height: 1.55; user-select: all }
+.mt .module-split .toolbar:first-child { margin-top: 0 }
+.mt .module-table td { white-space: nowrap; padding-block: 8px }
+.mt .module-table td.mt-detail { white-space: normal; overflow-wrap: anywhere; min-width: 190px; line-height: 1.6 }
+.mt .mt-detail button { margin-left: 8px }
+.mt td small { display: block; color: var(--quiet); margin-top: 5px; font-size: 12px }
+.mt .toolbar { color: var(--body); font-size: 13px }
+.mt .toolbar select { max-width: 255px }
+.mt-actions { display: flex; flex-wrap: wrap; gap: 6px 13px; align-items: center }
+.mt-actions button { display: inline-flex; min-height: 24px; gap: 4px; align-items: center; white-space: nowrap }
+.mt-actions svg { width: 15px; height: 15px }
+.mt-compare { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 1px; border: 1px solid var(--rule); background: var(--rule); border-radius: 10px; overflow: hidden }
+.mt-compare div { display: grid; gap: 6px; padding: 14px; color: var(--quiet); font-size: 13px; background: var(--paper) }
+.mt-compare strong { font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+@media (max-width: 840px) { .mt-compare { grid-template-columns: repeat(2,minmax(0,1fr)) } }
+.shell.mt-reset { display: block; overflow-y: auto; background: var(--rail); padding: clamp(16px,5vh,56px) 18px }
+.mt-reset .module { margin: auto; max-width: 760px; border-radius: 14px; background: var(--paper); padding: 30px }
+.mt-reset .mt-compare { grid-template-columns: repeat(auto-fit,minmax(112px,1fr)) }
+.mt-reset code { user-select: text }
+.mt-danger.btn, .mt-danger.btn:hover { background: var(--tint); color: var(--alert); border-color: var(--alert) }
+.mt-reset .form-actions { gap: 12px }
+.mt .module-side .mt-danger { white-space: normal; height: auto; min-height: 36px; padding: 8px; line-height: 1.6 }
+.mt .mt-log-options { margin-top: 0 }
+.mt .mt-log-options input[type=search] { max-width: 145px }
+.mt .mt-log-options input[type=number] { max-width: 108px }
+.mt .mt-log-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.mt-log-detail p { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
+
+.mt-first { margin-top: 18px }
+.mt-reset .module { height: auto; max-height: none; overflow: visible }
+.mt-first input[type=file] { padding: 6px; height: auto }
+.mt-first .field input { width: 100%; min-width: 0 }
+.mt-first .mt-hint { overflow-wrap: anywhere }
+.mt .mt-hint code { user-select: all }
+@media(min-width: 810px) {
+  .mt-reset .mt-first .mt-compare { grid-template-columns: repeat(7, minmax(0,1fr)) }
+  .mt-first .mt-compare div { padding: 12px 10px }
+}
+
+.device-control, .device-list { background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-lg); margin-block: 10px 16px }
+.device-control { padding: 14px }
+.device-review { gap: 10px }
+.modal .device-review p { margin: 0; line-height: 1.55 }
+.device-review .form-actions { position: sticky; bottom: 0; padding-block: 8px; background: var(--surface) }
+.device-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; color: var(--ink); font-size: 13px }
+.device-row + .device-row { border-top: 1px solid var(--rule) }
+.device-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius); background: var(--tint); color: var(--signal) }
+.device-icon.issue { color: var(--alert); background: color-mix(in srgb,var(--warm) 15%,var(--paper)) }
+.device-id { flex: 1 1 170px; overflow-wrap: anywhere }
+.device-id span { color: var(--signal) }
+.device-id .sync-status { display:inline-flex; align-items:center; gap:6px; padding:2px 8px; border-radius:var(--radius); background:var(--tint); font-size:12px }
+.sync-status[data-live=true]::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--success) }
+.device-id small { display: block; font-size: 12px; margin-top: 5px; color: var(--quiet); line-height: 1.5 }
+.device-indicator { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--signal); padding: 6px 8px; border-radius: var(--radius); background: var(--tint); font-size: 12px; font-weight: 600 }
+.device-indicator svg { width: 17px; height: 17px }
+.device-indicator.attention { color: var(--alert) }
+.device-id small { white-space:normal }
+.device-id .sync-issue { color:var(--alert) }
+.sync-confirm { width:100%; padding:12px 14px; border-radius:10px; background:var(--rail); justify-content:flex-end }
+.sync-confirm span { flex:1 1 270px; line-height:1.6; overflow-wrap:anywhere }

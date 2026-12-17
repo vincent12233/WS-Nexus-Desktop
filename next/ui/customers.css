@@ -1,0 +1,173 @@
+.crm-summary {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)) minmax(0,1.5fr);
+  margin: 8px 0 16px; padding: 10px 4px; background: var(--rail); border-radius: var(--radius-lg)
+}
+.crm-summary button { padding: 0 16px; flex-wrap: wrap; gap: 4px 12px; border-radius: var(--radius-sm); min-height: 44px }
+.crm-summary button + button { position: relative }
+.crm-summary button + button::before { content: ""; position: absolute; inset: 4px auto 4px 0; width: 1px; background: var(--border) }
+.crm-summary button[aria-pressed=true], .crm-groups button[aria-pressed=true] { color: var(--accent); background: var(--selected) }
+.crm-summary span { color: var(--body); font-size: 13px }
+.crm-summary strong { font-size: 22px; letter-spacing: -.03em; overflow-wrap: anywhere }
+.crm-summary svg { width: 15px; margin-left: auto; color: var(--quiet) }
+.crm-summary button:nth-child(2) strong { color: var(--alert) }
+.crm-summary button:last-child strong { color: var(--accent); font-size: 16px; letter-spacing: normal; text-wrap: balance }
+.crm .toolbar select { max-width: 180px }
+.crm > .toolbar .find { flex: 1 1 180px; max-width: 280px }
+.crm-criteria { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: auto; scrollbar-width: thin }
+.crm-criteria button { max-width: 220px; height: 28px; padding: 0 8px; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--accent); background: var(--selected) }
+.crm-criteria button:focus-visible { outline-offset: -2px }
+.crm-criteria button:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--border) }
+.crm-criteria button:active { background: var(--pressed) }
+.crm-criteria span { overflow: hidden; text-overflow: ellipsis }
+.crm-criteria .glyph, .crm-list th .glyph { width: 14px; height: 14px }
+.crm-list th button { gap: 4px; min-height: 28px }
+.crm-list th .glyph { color: var(--quiet) }
+.crm-list th[aria-sort] button, .crm-list th[aria-sort] .glyph, .crm-list th button:hover .glyph { color: var(--accent) }
+.crm .module-table .avatar, .crm-name .avatar { width: 29px; height: 29px; font-size: 13px }
+.crm .module-table td:not(.crm-wrap), .crm-name strong { overflow: hidden; text-overflow: ellipsis }
+.crm .module-table td { height: 50px }
+/* Keep the actions in reach when the chosen columns exceed the viewport. */
+@container (min-width: 650px) {
+  .crm-list { scroll-padding-right: 136px }
+  .crm-list :is(th, td):last-child { position: sticky; right: 0; box-shadow: -1px 0 var(--rule) }
+  .crm-list th:last-child { z-index: 2 }
+  .crm-list tbody tr { background: var(--paper) }
+  .crm-list td:last-child { background: inherit }
+}
+.crm-name { max-width: 100%; padding: 4px 6px 4px 0 }
+.crm-name[data-color=珊瑚] { color: var(--alert) }
+.crm-name[data-color=紫色] { color: var(--plum) }
+.crm-name[data-color=靛蓝] { color: var(--accent) }
+.crm-groups { display: flex; gap: 8px; overflow: auto; padding: 2px 0 14px; scrollbar-width: thin }
+.crm-groups .btn { height: 29px; border-radius: 14px; font-size: 12px }
+.crm-selection { padding: 10px 14px; background: var(--rail); border-radius: 10px; font-size: 13px }
+.crm-selection .primary { margin-left: auto }
+.crm-selection strong,.crm-selection small { display: block }
+.crm-selection small { color: var(--quiet); margin-top: 3px }
+.crm-selection .link,.crm-selection label { white-space: nowrap }
+.crm .crm-current td:first-child { box-shadow: inset 3px 0 var(--accent) }
+.modal textarea.crm-copy { width: 100%; height: min(300px,40vh); white-space: pre; overflow: auto; font-size: 13px }
+.crm-inline, .crm-person, .crm-col, .crm-view, .crm-brief { display: flex; align-items: center; gap: 12px }
+.crm-person { flex-wrap: wrap; margin-block: 8px 12px; overflow-wrap: anywhere }
+.crm-person .icon, .crm-spacer { margin-left: auto }
+.crm-card .crm-person .avatar { width: 52px; height: 52px }
+.crm-card .module-tabs { overflow-x: auto; margin: 10px 0 18px; gap: 22px; max-width: 100%; scrollbar-width: thin }
+.crm-card .module-tabs button { white-space: nowrap; height: 40px }
+.crm-card .crm-brief { background: var(--rail); color: var(--body); padding: 12px 16px; border-radius: var(--radius); font-size: 13px; flex-wrap: wrap }
+.crm-card progress { accent-color: var(--signal); width: 100px; height: 8px; border: 0; border-radius: var(--radius-sm); overflow: hidden }
+.crm-card progress::-webkit-progress-bar { background: var(--border) }
+.crm-card progress::-webkit-progress-value { background: var(--signal) }
+.crm-card .crm-brief span { margin-left: auto }
+.crm-grid { display: grid; margin: 16px 0; grid-template-columns: repeat(auto-fit,minmax(148px,1fr)); gap: 14px 20px }
+.crm-grid dt { color: var(--quiet); font-size: 12px }
+.crm-grid dd { overflow-wrap: anywhere; white-space: pre-wrap; margin-top: 4px }
+.crm-history { max-height: 43dvh; overflow-y: auto; scrollbar-width: thin }
+.crm-history>div { display: grid; grid-template-columns: minmax(135px,auto) 1fr; gap: 12px; padding-block: 12px; border-bottom: 1px solid var(--rule) }
+.crm-history p { margin: 4px 0 0; font-size: 13px }
+dialog:has(.crm-form) { scroll-padding-block: calc(var(--control) + 52px) calc(var(--control) + 36px) }
+.modal:has(>.crm-form) > header { position: sticky; top: 0; z-index: 1; margin-block: -8px 8px; padding-block: 8px; background: var(--surface) }
+.crm-form .form-actions { position: sticky; bottom: 0; background: var(--surface); padding: 12px 0; margin: 0; border-top: 1px solid var(--rule) }
+.crm-photo { height: 52dvh; overflow: auto; background: var(--rail); display: grid; place-items: safe center; touch-action: none }
+.crm-photo img { max-width: 100%; max-height: 52dvh; cursor: zoom-in; user-select: none }
+.crm-photo:fullscreen img { max-height: 100dvh }
+.crm-photo.zoom img { max-width: none; max-height: none; cursor: grab }
+.crm-col { justify-content: space-between; font-size: 13px; min-height: 36px }
+.crm-col input[type=number] { width: 76px }
+.crm-view { display: inline-flex; gap: 4px; margin: 0 8px 12px 0; background: var(--rail); border-radius: 6px; padding-left: 10px }
+.crm-view .icon { width: 28px; height: 30px }
+.crm-view svg { width: 14px }
+.crm-filter { grid-template-columns: repeat(auto-fit,minmax(155px,1fr)); margin: 12px 0 }
+.crm-intake summary { padding: 10px 0; cursor: pointer; color: var(--accent); font-size: 13px }
+.crm-intake .module-table { max-height: 46dvh }
+.crm-guide { display: grid; grid-template-columns: max-content 1fr; gap: 14px 20px; border-radius: 10px; padding: 18px; font-size: 13px; line-height: 1.6; background: var(--rail) }
+.crm-guide strong { color: var(--accent) }
+.crm-guide strong:last-of-type { color: var(--plum) }
+.crm-migration td label { display: grid; gap: 4px; margin-top: 6px; font-size: 12px; color: var(--body) }
+.crm-transfer { padding-block: 8px; line-height: 1.5 }
+.crm-transfer small { display: block; white-space: normal; overflow-wrap: anywhere }
+.crm-wrap { white-space: normal; overflow-wrap: anywhere; min-width: 90px; max-width: 340px }
+.crm :is(th,td) button { font-size: inherit }
+.crm .module-side .btn { width: 100% }
+@container (min-width: 600px) and (max-width: 1050px) {
+  .crm-summary { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.7fr) }
+  .crm-summary button { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 4px; padding: 0 12px }
+  .crm-summary strong { grid-column: 1/-1; font-size: 18px; line-height: 1.35 }
+  .crm-summary button:last-child strong { font-size: 14px }
+  .crm-summary svg { grid-area: 1/2; height: 16px }
+}
+@media (max-height: 500px) {
+  .crm-summary { padding-block: 6px; margin-block: 6px }
+  .crm > .toolbar { gap: 6px }
+  .crm > .toolbar .find { flex-basis: 90px; padding-inline: 6px; gap: 4px }
+  .crm > .toolbar .find input { text-overflow: ellipsis }
+}
+@container (max-width: 700px) {
+  .crm-filters .glyph, .crm-sort:only-child span { display: none }
+}
+@media (forced-colors: active) {
+  .crm-criteria button { border: 1px solid ButtonText }
+  .crm .crm-list th .glyph { color: ButtonText }
+}
+@container (max-width: 599px) {
+  .crm-summary { grid-template-columns: 1fr 1fr; row-gap: 8px }
+  .crm-summary button:nth-child(3)::before { display: none }
+  .crm-summary button { padding: 0 12px }
+  .crm-summary strong { font-size: 18px }
+}
+@media(max-width: 560px) {
+  .crm-filter { grid-template-columns: 1fr 1fr }
+  .crm-history>div { grid-template-columns: 1fr; gap: 4px }
+  .crm-card .module-tabs { gap: 14px }
+}
+
+.crm-options { max-height: 38dvh; overflow-y: auto }
+.crm-options .crm-inline { padding: 10px 4px; border-bottom: 1px solid var(--rule) }
+.crm-options .crm-inline span { overflow-wrap: anywhere; margin-right: auto }
+
+.crm-source,.crm-source-counts,.crm-privacy { display:flex; align-items:center; gap:12px }
+.crm-source { border-radius:12px; background:var(--rail); padding:16px; margin-bottom:18px; overflow-wrap:anywhere }
+.crm-source div { flex:1; min-width:0 }
+.crm-source small { display:block; margin-top:4px; font-size:12px; color:var(--quiet) }
+.crm-source svg { color:var(--accent); width:32px; height:32px; flex:none }
+.crm-db-scope,.crm-db-scope label { display:flex; align-items:center; flex-wrap:wrap; gap:12px; font-size:13px }
+.crm-db-scope { justify-content:space-between; padding-bottom:16px; border-bottom:1px solid var(--rule) }
+.crm-db-scope label svg { color:var(--plum); width:22px; height:22px }
+.crm-db-scope select { min-width:144px }
+.crm-source-counts { flex-wrap:wrap; gap:10px clamp(12px,3vw,32px); font-size:13px; color:var(--body) }
+.crm-source-counts b { margin-left:4px; font-size:20px; color:var(--ink) }
+.crm-source-counts span:nth-child(2) b { color:var(--accent) }
+.crm-source-counts span:last-child b { color:var(--plum) }
+.crm-legacy-db .crm-privacy { border-top:1px solid var(--rule); margin:20px 0 0; padding-top:14px; align-items:flex-start; font-size:12px; line-height:1.7 }
+.crm-db-caption { display:flex; gap:12px; align-items:center; background:var(--rail); border-radius:10px; padding:12px 14px }
+.crm-db-caption svg { color:var(--plum); width:24px; height:24px; flex:none }
+.crm-db-caption small,.crm-db-preview .crm-transfer strong { display:block; margin-top:3px; line-height:1.5 }
+.crm-db-preview .crm-transfer strong { color:var(--accent); font-size:15px; font-variant-numeric:tabular-nums }
+.crm-db-preview .crm-transfer small { white-space:pre-line }
+.crm-db-preview .crm-wrap:first-child { max-width:144px }
+@media(max-width:760px) {
+  .crm-db-preview .module-table { max-height:clamp(154px,84dvh - 362px,46dvh) }
+  .crm-db-preview :is(table,tbody) { display:block }
+  .crm-db-preview thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  .crm-db-preview tr { display:grid; grid-template-columns:1fr auto auto; align-items:center; gap:4px 12px; border-block-start:1px solid var(--rule); padding:10px 2px }
+  .crm-db-preview .module-table tr td { white-space:normal; overflow-wrap:anywhere; height:auto; border:0; padding:0; min-width:0; max-width:none }
+  .crm-db-preview td:nth-child(2) { grid-area:1/1 }
+  .crm-db-preview td:nth-child(3) { grid-area:1/2 }
+  .crm-db-preview td:nth-child(5) { grid-area:1/3 }
+  .crm-db-preview .crm-wrap:first-child { grid-column:1/-1; max-width:none; font-size:12px; color:var(--quiet) }
+  .crm-db-preview .crm-wrap:first-child br { display:none }
+  .crm-db-preview .crm-wrap:first-child small { margin-inline-start:10px; display:inline }
+  .crm-db-preview td:nth-child(4) { grid-column:1/-1 }
+  .crm-db-preview .crm-transfer { padding:0 }
+  .crm-db-preview .form-actions { display:grid; grid-template-columns:auto 1fr; gap:8px; margin-top:12px }
+  .crm-db-preview .form-actions label { grid-column:1/-1; order:-1; font-size:13px }
+  .crm-db-preview .form-actions button { justify-content:center }
+}
+.crm-privacy svg { width:18px; height:18px; color:var(--plum); flex:none }
+@media(max-width:540px) {
+  .crm-legacy-db .crm-source { display:grid; grid-template-columns:auto 1fr; gap:6px 12px }
+  .crm-source>small { grid-column:2; margin-top:0 }
+  .crm-source>small br { display:none }
+  .crm-legacy-db .crm-guide { grid-template-columns:1fr; gap:8px }
+  .crm-legacy-db .form-actions label { min-width:0 }
+  .crm-legacy-db .form-actions select { width:100% }
+}

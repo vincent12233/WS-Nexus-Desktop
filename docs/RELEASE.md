@@ -1,0 +1,62 @@
+# 桌面版打包和发布
+
+## Windows 自签名测试包
+
+本仓库的 `v0.2.27-rc.1` 使用独立的测试证书。客户端仍按原有公钥和地址核验正式更新。预发布不生成 `update-next.json`，也不修改系统证书库。
+
+在 Linux 准备 Python 3.11 或更高版本、OpenSSL 3、osslsigncode 2.9 和支持 amd64 Unicode 的 NSIS 3.11。使用下文 Windows 流程生成的原始未签名 ZIP，在仓库根目录执行下列命令。输出目录必须为新目录。
+
+```sh
+python3 scripts/windows-preview.py dist/WS-Nexus-0.2.27-Windows-x64.zip preview --rc 1
+(cd preview && sha256sum -c SHA256SUMS.txt)
+```
+
+每次构建生成一张有效期 90 天的自签名测试证书。脚本给三个应用文件签名，刷新安装清单，再生成并签名当前用户安装器。安装器只解压程序并等待 `Nexus.Windows.exe --install-local` 返回。取消与完成均可能返回 0，应以客户端提示为准。退出构建时清理临时私钥。重新构建后必须使用新的预发布序号并重新校验和验收。
+
+## 开发验收包
+
+进入仓库的 [Actions → Build desktop installers](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/packages.yml)，点「Run workflow」，选择已核对的分支。可选全部、Windows、两种 macOS，或仅 Apple 芯片、仅 Intel。任务按需启动 Windows x64、Apple 芯片和 Intel Mac 三个原生构建环境。各项通过后可从任务下方下载对应的开发包。构建归档保留 7 天，外层 Actions 压缩包须先解压一次。
+
+工作流只读源码，使用固定版本的 GitHub 官方动作。它不访问签名私钥或提交公证。Windows 开发包无正式签名，Mac 开发包使用本机临时签名。请在独立环境用虚构资料检查，系统拦截时保留原有保护设置。不要把开发包当作正式更新推送。
+
+### 把开发包放入私有草稿
+
+此旧流程仅在私有仓库执行，公开仓库会跳过。它需要版本匹配的图解和三份开发包。使用本版标签，例如 `v0.2.18-preview.1`，把目标设置为当前 main 的完整提交号。在 [Actions → Attach development packages to a private draft](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/stage-preview.yml) 填入草稿数字 ID 与三个原生构建的产物 ID。
+
+脚本核对构建来自本仓库、所用源码与当前提交一致、文件名及 GitHub 摘要匹配，才会上传 ZIP、两个 DMG、图解和摘要。重复执行会跳过相同文件，遇到同名内容变化则停止。工作流不会发布草稿，也不会替换已发布的附件。
+
+## 在受控电脑生成正式包
+
+使用同一份经过审查的提交，核对 `next/Directory.Build.props`、`next/ui/package.json` 和 `next/Mac/Info.plist` 的产品版本。Windows 更新验证地址为 `vincent12233/WS-Nexus-Next`。原仓库发出的旧版本仍指向原仓库，首次切换需要备份后手动升级。
+
+### Windows
+
+准备 Windows 11 x64、Windows SDK、WebView2、.NET 10 SDK、Node.js 24、Python 3.11 或更高和 PowerShell 7.4 或更高版本。原生 Windows 打包使用 [windows-package.ps1](../scripts/windows-package.ps1)。不带签名参数时仅构建开发包，保留 `build/windows` 作为解压目录。在全新目录使用带参数命令进行正式签名。
+
+1. 按[签名工具说明](../next/release/README.md)核对 Windows 个人证书库的代码签名证书、对应更新公钥的 RSA 私钥和 SignTool。不要把密钥、令牌或密码写进脚本和仓库。
+2. 在签名机上使用受信任的代码签名证书和由证书服务商指定的 RFC 3161 地址。以下变量分别为 SDK SignTool 完整路径、公开的证书指纹和时间戳网址。
+3. 将签名后的 ZIP 复制到单独的 Windows 11 验收机，完整解压并执行 `Check-Install.cmd`，保留返回码和报告。另行验证真实升级、开始菜单、WebView2、托盘和回退。新旧包的报告不可混用。
+
+```powershell
+./scripts/windows-package.ps1 -SignTool $SignTool -CodeThumbprint $CodeThumbprint -TimestampUrl $TimestampUrl
+dotnet run --project next/release -c Release -- verify ./dist $ReportPath
+```
+
+检查报告和程序摘要相符后保留 `dist/WS-Nexus-<版本>-Windows-x64.zip` 与 `dist/update-next.json`。安装报告仅供内部验收，不放进面向用户的下载清单。
+
+### macOS
+
+使用两种架构的 Mac，安装 Xcode 命令行工具、.NET 10 SDK 和 Node.js 24。准备加入 Apple 开发者计划的发布者身份、Developer ID Application 证书与对应私钥，并按[Mac 发布说明](../next/Mac/README.md)在钥匙串中配置 notarytool。
+
+```sh
+bash scripts/macos-package.sh --official
+```
+
+脚本通过 `MAC_SIGN_IDENTITY` 和 `MAC_NOTARY_PROFILE` 指定钥匙串里的身份和配置名称。它为应用和 DMG 签名、请求 Apple 公证并装订票据，检查签名、挂载镜像和演示工作区。确认 Apple 芯片版与 Intel 版分别通过真正安装、启动、旧库读取、系统权限和退出测试。
+
+## 核对 GitHub Release
+
+- 先建草稿。开发包的标签单独使用 `v<版本>-preview.<序号>`，勾选预发布，不附带正式更新清单。草稿不会被桌面自动检查选中。
+- 准备正式版时使用独立草稿和准确标签 `v<版本>`，目标为已验收源码的提交。附上签名后的 Windows ZIP、对应的 `update-next.json`、两个已公证的 DMG、操作指南 PDF 与同批文件的 `SHA256.txt`。不要替换同名已发布文件。
+- 用受控电脑重新下载草稿附件，校验 SHA-256 和签名，复核应用版本、操作指南及下载权限。确认正式验收通过后再发布，取消预发布标志。私有仓库的附件需使用有权限的账号访问。Windows 内的版本检查只需具备该仓库内容读取权限的凭据。
+- 发布后用上一版核对版本发现、更新签名、确认下载和取消。停止分发时撤回异常发布，保留已知正常包及加密备份。应用不会自动安装或回退资料库。

@@ -1,0 +1,55 @@
+.overview .empty-trend { margin-inline: 0; display: grid; align-content: center; justify-items: center; gap: 16px }
+.overview .empty-trend p { color: var(--quiet) }
+.overview .empty-trend .btn { background: var(--paper); color: var(--accent); border: 0 }
+.overview .empty-trend svg { position: static; width: 20px; height: 20px }
+.overview .online.disconnected { color: var(--quiet) }
+.overview .ticks.disconnected { background: var(--rule) }
+.review > div, .recent button > span, .diff { overflow-wrap: anywhere; min-width: 0 }
+.avatar.initials { display: inline-grid; place-items: center; background: var(--blush); color: var(--plum); font-weight: 550 }
+.overview-main,.overview>.updates {display:flex;flex-direction:column}
+.overview-main>* {flex:none}
+.overview-main>.page-heading {order:-1}
+.overview[data-full=true] {grid-template-columns:minmax(0,1fr)}
+.overview[data-full=true]>.updates {display:none}
+.metrics strong button {color:inherit;font:inherit}
+.metrics strong button:hover {color:var(--line);background:none}
+.desk-agenda,.desk-summary {padding-top:32px}
+:is(.desk-agenda,.desk-summary) header {gap:16px;flex-wrap:wrap;margin-bottom:16px}
+:is(.desk-agenda,.desk-summary) h2 {margin-right:auto}
+.desk-agenda h2 svg {color:var(--accent)}
+.agenda-days,.desk-counters {display:grid;gap:6px;grid-template-columns:repeat(8,minmax(0,1fr))}
+.agenda-days button {display:grid;justify-items:center;gap:5px;background:var(--rail);padding:12px 0;font-size:20px}
+.agenda-days button:first-child,.agenda-days button:first-child small {color:var(--alert);background:var(--tint)}
+.agenda-days button:nth-child(2) {color:var(--accent);background:var(--selected)}
+.desk-counters {grid-template-columns:repeat(4,minmax(0,1fr))}
+.desk-counters button {display:grid;grid-template-columns:1fr auto;padding:14px;border:1px solid var(--rule);gap:6px}
+.desk-counters small {grid-column:1/-1}
+.desk-counters strong {font-size:24px}
+.desk-counters svg {color:var(--quiet);width:15px}
+.agenda-days button:hover,.desk-counters button:hover {box-shadow:inset 0 0 0 1px var(--signal)}
+.desk-summary .row {font-size:14px;border-bottom:1px solid var(--rule);border-radius:0}
+.desk-visit {display:flex;align-items:center;gap:5px;margin:16px 0;flex-wrap:wrap}
+.desk-visit .link {margin-right:8px}
+.desk-visit button:nth-child(2) {margin-right:auto}
+.desk-visit button:not(.link) {width:24px;height:32px;justify-content:center;align-items:end}
+.desk-visit i {width:10px;background:var(--signal);border-radius:3px;min-height:3px}
+@media (forced-colors:active) {
+  .desk-visit i {forced-color-adjust:none;background:CanvasText}
+}
+@container (max-width:530px) {
+  .agenda-days {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .desk-counters {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.desk-progress {border-top:1px solid var(--rule);margin-top:26px;padding-top:22px}
+.desk-progress .row,.desk-batch {font-size:13px;padding-inline:0}
+.desk-progress p {color:var(--quiet);font-size:13px;margin:12px 0}
+.desk-message {padding:18px 8px;border-bottom:1px solid var(--rule);border-radius:0;color:var(--body);overflow-wrap:anywhere}
+.desk-message svg:first-child {color:var(--accent)}
+.desk-demo-note {color:var(--quiet);font-size:12px;margin:14px 0 6px}
+.local-receipts header .link {margin-left:auto;display:flex;align-items:center;gap:4px;font-size:14px}
+.local-receipts :is(header,.receipt-row)>button svg,.local-receipts .receipt-row>svg {width:15px}
+.local-receipts>p,.receipt-row small {font-size:13px;color:var(--quiet)}
+.local-receipts>p {margin:0 0 10px}
+.local-receipts .receipt-row {width:100%;padding:12px 0;border-bottom:1px solid var(--rule);border-radius:0;display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,.8fr) 16px;gap:10px;text-align:left;font-size:14px;overflow-wrap:anywhere}
+.receipt-row span:nth-child(3) {text-align:right}
+.receipt-row small {margin-top:3px;display:block}

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- The embedded update reader must be able to open the current release for verification. -->
+    <AssemblyVersion>0.0.0.0</AssemblyVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="Check-Signing.cmd;README.md" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Include="../Core/PackageFeed.cs" Link="PackageFeed.cs" />
+    <Compile Include="../Windows/LocalInstall.cs" Link="LocalInstall.cs" />
+    <EmbeddedResource Include="../../Assets/ReleaseSigner.cer" LogicalName="Nexus.ReleaseSigner" />
+  </ItemGroup>
+</Project>

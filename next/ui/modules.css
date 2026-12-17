@@ -1,0 +1,63 @@
+/* 共用的工作区标题、表格和表单 */
+.module { padding: var(--page-top) var(--gutter) 32px; max-width: 1720px; margin: auto; min-width: 0; container-type: inline-size }
+.module .page-heading { flex-wrap: wrap; margin-bottom: 16px; gap: 12px }
+.page-heading h1 { display: flex; align-items: center; gap: 10px }
+.page-heading h1 svg { color: var(--accent); width: 24px; height: 24px }
+.module-subtitle { font-size: 13px; color: var(--quiet) }
+.module-actions, .toolbar, .form-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center }
+.module-actions { margin-left: auto }
+.module .module-tabs { gap: 24px; overflow-x: auto; scrollbar-width: thin; margin: 0 0 16px; min-height: 42px; white-space: nowrap }
+.module .module-tabs button { height: calc(100% - 2px) }
+.toolbar { margin: 16px 0 }
+.toolbar .find { width: min(280px,100%) }
+.toolbar .btn svg,.module-actions .btn svg { width: 17px; height: 17px }
+.field,.form-grid>label { display: grid; gap: 6px; color: var(--body); font-size: 13px; min-width: 0 }
+.form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px }
+.form-grid .wide, .form-grid .form-actions { grid-column: 1/-1 }
+.form-actions { margin-top: 20px; justify-content: end }
+.control, :where(.module,.modal) :where(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color]),select,textarea):not(.find *) {
+  background: var(--paper); min-width: 0; max-width: 100%; color: var(--ink);
+  border: 1px solid var(--border); padding: 6px 10px; border-radius: var(--radius-sm);
+  font-size: 13px; line-height: 20px; min-height: var(--control)
+}
+:is(.field,.form-grid>label) :is(textarea,select,input:not([type=checkbox],[type=radio])) { width: 100% }
+:is(.module,.modal) :is(textarea,input,select):not(.find *):focus { border-color: var(--focus); box-shadow: 0 0 0 2px var(--selected) }
+:is(.module,.modal) textarea { resize: vertical; display: block; min-height: 80px; width: 100% }
+.module select,.modal select { cursor: pointer }
+:where(.module,.modal) :is(select,textarea,input):where(:enabled:not(.find *)):hover { border-color: var(--quiet) }
+:where(.module,.modal) :is(select,textarea,input):disabled { cursor: not-allowed; color: var(--quiet); background-color: var(--rail) }
+:where(.modal,.module,.entry) :is(input,textarea,select)[aria-invalid=true] { border-color: var(--alert) }
+:where(.modal,.module) input[type=file]::file-selector-button { color: var(--body); background: var(--rail); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 10px; margin-right: 8px; font: inherit; cursor: pointer }
+:where(.modal,.module) input[type=file]::file-selector-button:hover { background: var(--hover) }
+input[type=checkbox],input[type=radio] { width: 16px; height: 16px; margin: 0 4px 0 0; accent-color: var(--signal); vertical-align: -3px }
+.modal :is(p,li), .module :is(p,dd) { overflow-wrap: anywhere }
+.module .link { color: var(--accent) }
+.module-table { max-width: 100%; max-height: max(340px,100dvh - 328px); overflow: auto; scroll-padding-top: 40px; border-radius: var(--radius) var(--radius) 0 0 }
+.module-table th { z-index: 1 }
+.module-table td { height: 46px; font-size: 13px }
+.module-table tbody tr:is(:hover,:focus-within) { background: var(--rail) }
+.module-table tbody tr[aria-selected=true], .module-table tbody tr:has(td:first-child input[type=checkbox]:checked) { background: var(--selected) }
+.module-pager { flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 16px; color: var(--quiet) }
+.module-pager span { margin-right: auto }
+.module-split { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 24px; align-items: start }
+.module-split>* { min-width: 0 }
+.module-side { padding: 20px; border-radius: var(--radius-lg); background: var(--rail); overflow-wrap: anywhere }
+.module-side h2 { margin-bottom: 16px }
+.status { border-radius: var(--radius-sm); padding: 3px 8px; background: var(--selected); color: var(--accent); font-size: 12px; white-space: nowrap }
+.status.attention { background: var(--tint); color: var(--alert) }
+.modal-wide { width: min(92vw,820px) }
+.customer-picker { position: relative; min-width: 0 }
+.picker-results { border: 1px solid var(--border); border-radius: 8px; background: var(--paper); max-height: min(228px,48dvh); overflow: auto; margin-top: 4px; padding: 4px }
+.picker-results .row { font-size: 13px; overflow-wrap: anywhere }
+.picker-results p { color: var(--quiet); padding: 8px; margin: 0 }
+@container (max-width: 880px) {
+  .module-split { grid-template-columns: minmax(0,1fr) }
+  .module .module-actions { margin-left: 0 }
+  .module .module-tabs { gap: 16px }
+}
+@media(max-width:600px) {
+  .module { padding-top: 18px }
+  .form-grid { grid-template-columns: minmax(0,1fr) }
+  .module-table th,.module-table td { padding-inline: 8px }
+  .modal { padding-inline: 16px }
+}

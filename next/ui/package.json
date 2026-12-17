@@ -1,0 +1,21 @@
+{
+  "name": "ws-nexus-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@noble/hashes": "^2.5.0",
+    "d3-shape": "^3.2.1",
+    "preact": "^10.28.0"
+  },
+  "devDependencies": {
+    "@iconify-json/ph": "^1.2.2",
+    "esbuild": "0.28.2",
+    "unplugin-icons": "^24.0.1"
+  },
+  "version": "0.2.27"
+}

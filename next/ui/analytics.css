@@ -1,0 +1,75 @@
+.reports .module-tabs {gap:20px}
+.reports .module-tabs button {flex-shrink:0}
+.report-note {color:var(--quiet);font-size:13px;margin:8px 0 16px}
+.report-week {padding:20px 24px;overflow:auto}
+.report-week h2 {margin-right:auto}
+.report-week h2 svg {color:var(--line);margin-right:8px}
+.week-caption,.week-days {display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.week-caption {margin-top:12px;font-size:13px;color:var(--quiet)}
+.week-caption span:first-child {margin-right:auto}
+.week-caption b {margin-left:6px;font-size:18px}
+.week-grid {height:clamp(132px, 100dvh - 514px, 256px);margin:32px 4px 44px 30px;position:relative;display:flex;min-width:420px;justify-content:space-around}
+.week-grid>div {position:absolute;left:0;width:100%;border-bottom:1px dashed color-mix(in srgb,currentColor 22%,transparent)}
+.week-grid>div small {position:absolute;right:calc(100% + 8px);transform:translateY(-50%)}
+.week-grid>button {position:relative;flex:1;--color:var(--line)}
+.week-grid>button[data-down=true] {--color:var(--warm)}
+.week-grid>button:is(:hover,:focus-visible) {background:color-mix(in srgb,currentColor 10%,transparent);outline-color:currentColor}
+.week-grid button i,.week-grid button b {position:absolute;left:50%;transform:translateX(-50%);background:var(--color);min-height:3px;width:2px}
+.week-grid button b {width:min(36px,42%);border-radius:2px}
+.week-grid button small {position:absolute;bottom:-30px;text-align:center;width:100%}
+.week-days {border-top:1px solid color-mix(in srgb,currentColor 20%,transparent);padding-top:12px;color:var(--quiet);font-size:13px;justify-content:space-between}
+.week-days strong {margin-left:8px;font-size:17px}
+.week-caption b,.week-days strong {color:color-mix(in srgb,var(--quiet) 10%,white)}
+@media (forced-colors:active) {
+  .week-grid button :is(i,b), .report-plot b {forced-color-adjust:none;background:CanvasText}
+  .week-grid button[data-down=true] :is(i,b) {background:Highlight}
+}
+.report-people {display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 24px;margin:0 0 18px;font-size:13px;color:var(--quiet)}
+.report-people b {font-size:16px}
+.report-summary {display:flex;gap:28px;align-items:center;background:var(--rail);border-radius:var(--radius-lg);padding:16px 20px;margin-bottom:16px}
+.report-metrics {display:flex;flex-wrap:wrap;gap:24px}
+.report-metrics>* {display:grid;grid-template-columns:auto 1fr;gap:8px;text-align:left;align-items:center;font-size:13px;color:var(--body);padding:8px}
+.report-metrics svg {color:var(--accent)}
+.report-metrics>:nth-child(2) svg {color:var(--alert)}
+.report-metrics>:nth-child(3) svg {color:var(--plum)}
+.report-metrics strong {grid-column:1/-1;color:var(--ink);font-size:28px;letter-spacing:-1px;font-weight:580}
+.report-plot {margin-left:auto;flex:1;max-width:50%;display:grid;gap:5px}
+.report-plot button {display:grid;grid-template-columns:minmax(0,1fr) 40% 48px;gap:12px;align-items:center;padding:4px 6px;color:var(--body);font-size:13px}
+.report-plot span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.report-plot strong {text-align:right}
+.report-plot i {display:block;height:8px;border-radius:4px;background:var(--rule)}
+.report-plot b {display:block;height:100%;background:var(--accent);border-radius:4px}
+.report-plot button:nth-child(3n+2) b {background:var(--warm)}
+.report-plot button:nth-child(3n+3) b {background:var(--plum)}
+.reports .module-table td {max-width:320px;white-space:normal;overflow-wrap:anywhere;min-width:90px}
+.reports td .link {white-space:normal;overflow-wrap:anywhere}
+@container(max-width:840px){
+  .report-summary {display:grid;gap:8px;padding:12px}
+  .report-plot {width:100%;max-width:none}
+  .report-metrics {gap:6px}
+  .report-week {padding:16px}
+  .week-caption {gap:10px}
+}
+.group-search {display:flex;align-items:center;gap:8px}
+.report-guide {display:grid;gap:6px;margin-left:auto;color:var(--quiet);font-size:13px}
+.report-guide strong {color:var(--ink);font-size:16px}
+.reports .report-groups {max-height:max(300px,100dvh - 500px);border:1px solid var(--rule);border-radius:var(--radius-lg)}
+.report-groups table {font-variant-numeric:tabular-nums}
+.reports .report-groups :is(td,th) {min-width:74px;padding:9px 10px;text-align:right}
+.reports .report-groups :is(td,th):nth-child(-n+3) {text-align:left}
+.reports .report-groups :is(td,th):first-child {min-width:148px;max-width:212px;position:sticky;left:0;background:var(--paper);padding-left:16px}
+.reports .report-groups th:first-child {z-index:2;background:var(--rail)}
+.report-groups td small {display:block;margin-top:4px}
+.report-groups td span {color:var(--quiet)}
+.report-groups .link {min-height:26px}
+.report-groups td:nth-child(n+4) .link {margin-left:auto;justify-content:end;min-width:36px;font-variant-numeric:tabular-nums}
+.reports .report-order td:is(:nth-child(3),:nth-child(7),:nth-child(11)) {white-space:nowrap;font-variant-numeric:tabular-nums}
+.reports .report-order td:nth-child(9) {min-width:146px}
+.reports .report-order td:nth-child(13) {min-width:130px}
+.report-groups .tier.set {background:var(--selected);padding:3px 8px;border-radius:6px}
+.reports .report-groups td .group-amount {display:block;margin-left:auto;font-weight:600;white-space:nowrap}
+.reports .report-groups tfoot td {position:sticky;bottom:0;background:var(--rail);font-weight:650;border-top:1px solid var(--border)}
+.reports .report-groups tfoot td:first-child {background:var(--rail);z-index:1}
+.report-groups .unassigned td:first-child {color:var(--alert)}
+.report-groups .unassigned td:first-child button {display:block}
+@container(max-width:840px){.report-guide{margin:0}}

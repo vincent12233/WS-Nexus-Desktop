@@ -1,0 +1,26 @@
+.chat .seat-import { flex:none; color:var(--accent) }
+.chat .seat-unread { flex:none; padding:10px; color:var(--accent); background:var(--paper) }
+.seat-history { font-size:13px; color:var(--body); line-height:1.6 }
+.seat-history .seat-destination { display:flex; align-items:center; gap:10px; overflow-wrap:anywhere }
+.seat-history .seat-destination .link { margin-left:auto; flex:none; color:var(--accent) }
+.seat-history .seat-review { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px }
+.seat-history .seat-review select { width:auto; min-width:112px }
+.seat-history .seat-batches { max-height:50dvh; margin-block:12px; overflow:auto }
+.seat-history .seat-batches table { width:100%; min-width:620px }
+.seat-history code { color:var(--accent); font-size:12px }
+.seat-history .seat-lines { max-height:32dvh; margin:12px 0 }
+.seat-history .seat-lines table { min-width:530px; table-layout:fixed; width:100% }
+.seat-lines th:first-child { width:65px }
+.seat-lines th:nth-child(2) { width:154px }
+.seat-lines th:nth-child(3) { width:120px }
+.seat-lines td { white-space:pre-wrap; overflow-wrap:anywhere }
+.seat-lines td small { display:block; color:var(--accent) }
+.seat-history [role=alert] { color:var(--alert) }
+.chat .compose .seat-file { flex-wrap:wrap }
+.chat .compose .seat-file>div { flex-basis:165px }
+.chat .compose .seat-file .chat-send { margin-inline-start:auto }
+.seat-caption { display:flex; align-items:center; gap:6px; margin-top:6px; cursor:pointer }
+.chat-seats .compose .seat-caption input { margin:0; accent-color:var(--accent) }
+.chat .compose .seat-caption-error { color:var(--alert) }
+.seat-file-review small { display:block; white-space:normal; overflow-wrap:anywhere }
+.seat-file-review textarea { width:100%; margin-top:6px }

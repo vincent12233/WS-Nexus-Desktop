@@ -1,5 +1,13 @@
 # 桌面版打包和发布
 
+## Windows 手动安装版 0.2.27
+
+[正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/tag/v0.2.27) 使用 [Windows 原生构建](https://github.com/vincent12233/WS-Nexus-Desktop/actions/runs/50123370456) 的 Release 输出。应用源码提交为 `be3722788fac88609fee4c8f87ad3b8da8a1ddb0`，GitHub 构建归档 SHA-256 为 `4b9ab5eb643ff75d18183f77430ccb38f8d744e1d20681ce4842c94f797bb099`。
+
+主程序、Nexus.Windows.dll 和 Nexus.Core.dll 使用与仓库 `Assets/ReleaseSigner.cer` 匹配的项目自签名证书签名，使用 DigiCert RFC 3161 时间戳。签名后重新计算 `Nexus.files.sha256`，用 [NSIS 安装脚本](../scripts/windows-setup.nsi) 封装同一份目录并为安装器签名。安装器和 ZIP 解出的 533 个文件逐字节一致。签名后在 Windows 11 x64 上完成隔离安装、启动、同版切换与回退，清单 SHA-256 为 `A7C3D14B413AF7A286225E6CE992994D66B3B6A09A13E02A84CE6AD10602C13E`。
+
+此版仅供 GitHub 手动下载安装。证书不具备公共信任链，时间戳不改变发布者信任状态。未生成 `update-next.json`，未变更客户端的更新源、签名验证或系统信任设置。下文保留历史构建方式和受信任签名的发布流程。
+
 ## Windows 自签名测试包
 
 本仓库的 `v0.2.27-rc.2` 使用独立的测试证书。客户端仍按原有公钥和地址核验正式更新。预发布不生成 `update-next.json`，也不修改系统证书库。

@@ -2,31 +2,29 @@
 
 WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看助理会话、群组动态和客户档案，核对聊天原文后再更新资料。工作区保存在本机，使用 SQLCipher 加密。
 
-**[下载 Windows 预发布版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/tag/v0.2.27-rc.2)**　·　[首次使用](docs/guide/README.md)　·　[操作手册](next/README.md)　·　[本版回归记录](docs/next/recovery-0.2.27.md)
+**[下载 Windows 正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)**　·　[首次使用](docs/guide/README.md)　·　[操作手册](next/README.md)　·　[本版回归记录](docs/next/recovery-0.2.27.md)
 
 ![消息工作台，左侧按业务状态筛选会话，右侧对照聊天原文核对客户资料](docs/guide/workbench-0.2.27.png)
 
 上图与[运行总览](docs/guide/overview-0.2.27.png)均为 0.2.27 桌面前端的示例工作区，使用虚构资料在 Chromium 中截取。
 
-## Windows 预发布版 0.2.27-rc.2
+## Windows 11 x64 正式版 0.2.27
 
-遇到旧版安装错误 `70` 时，请下载本页新版完整包。无需卸载旧版或清空资料。详见[修复和诊断说明](next/Windows/README.md)。
+**[下载安装程序](https://github.com/vincent12233/WS-Nexus-Desktop/releases/download/v0.2.27/WS-Nexus-0.2.27-Windows-x64-Setup.exe)**　·　[完整 ZIP](https://github.com/vincent12233/WS-Nexus-Desktop/releases/download/v0.2.27/WS-Nexus-0.2.27-Windows-x64.zip)　·　[SHA-256 校验值](https://github.com/vincent12233/WS-Nexus-Desktop/releases/download/v0.2.27/SHA256SUMS.txt)
 
-本次提供 Windows 11 x64 测试包。系统需为 22621 或更高版本，并安装 Microsoft Edge WebView2。程序已包含 .NET、Windows App SDK、设备直连组件和 Node.js。
+需要 Windows 11 x64（内部版本 22621 或更高）和 Microsoft Edge WebView2。安装包已包含 .NET、Windows App SDK、设备直连组件和 Node.js。
 
-> **仅供测试。** 安装器、主程序和核心组件使用临时自签名证书，Windows 不会默认信任。已在 [Windows 构建机](https://github.com/vincent12233/WS-Nexus-Desktop/actions/runs/50123956349)验证安装、启动、切换和回退，并[实测开始菜单启动](https://github.com/vincent12233/WS-Nexus-Desktop/actions/runs/50126287128)。尚未覆盖用户电脑和真实账号。请使用示例工作区，保留系统安全设置，无需导入证书。
-
-| 选择 | 下载及使用 |
-| --- | --- |
-| 直接安装 | [下载 Setup.exe](https://github.com/vincent12233/WS-Nexus-Desktop/releases/download/v0.2.27-rc.2/WS-Nexus-0.2.27-rc.2-Windows-x64-Setup.exe)。备份资料并退出托盘中的旧程序，核对摘要后运行。安装确认和启动检查通过后，从开始菜单打开 WS Nexus。 |
-| 先做隔离检查 | [下载完整 ZIP](https://github.com/vincent12233/WS-Nexus-Desktop/releases/download/v0.2.27-rc.2/WS-Nexus-0.2.27-rc.2-Windows-x64.zip)。解压到新文件夹，先运行 `Check-Install.cmd`，通过后再运行 `Install.cmd`。详见[安装与回退](next/Windows/README.md)。 |
-| 校验文件 | 将下方命令输出与 [SHA256SUMS.txt](https://github.com/vincent12233/WS-Nexus-Desktop/releases/download/v0.2.27-rc.2/SHA256SUMS.txt) 中对应文件的摘要逐字核对。 |
+1. 已有工作区请先在「数据中心」做加密备份，保存密码并从托盘完全退出。
+2. 下载 Setup.exe，用下方命令核对文件摘要，运行安装器。安装完成后从开始菜单打开 WS Nexus。选择 ZIP 时，请完整解压到新文件夹，运行 `Install.cmd`。
+3. 旧版安装遇到错误 70 或 85 时，请使用本页完整包，无需卸载旧版或清空资料。[安装与回退说明](next/Windows/README.md)
 
 ```powershell
-Get-FileHash .\WS-Nexus-0.2.27-rc.2-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\WS-Nexus-0.2.27-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
-本次预发布不进入客户端的正式更新通道。GitHub 自动生成的 Source code 供开发者使用。仓库保留 [macOS 源码与打包说明](next/Mac/README.md)，本次未发布 Mac 安装包。
+本版通过 GitHub 手动安装。安装器和核心程序使用项目自签名证书，附有 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，无需导入证书。[签名指纹与发布说明](https://github.com/vincent12233/WS-Nexus-Desktop/releases/tag/v0.2.27)
+
+本次未提供应用内更新或 Mac 安装包。[macOS 源码与打包说明](next/Mac/README.md)
 
 ## 常用入口
 

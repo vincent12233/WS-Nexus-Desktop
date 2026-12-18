@@ -1,5 +1,13 @@
 #requires -Version 7.4
 # Offline checks only. No token, persisted key, tag or release.
+# Surface the failing offline check in the Actions summary even without a log download.
+trap {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $detail = "$($_.Exception.Message) $($_.ScriptStackTrace)" -replace '%','%25' -replace "`r?`n",' | '
+        Write-Host "::error title=Release policy check failed::$detail"
+    }
+    break
+}
 . "$PSScriptRoot/stable-release.ps1"
 
 function Assert-Blocked([scriptblock]$action) {

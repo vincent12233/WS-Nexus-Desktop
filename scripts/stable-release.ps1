@@ -32,6 +32,13 @@ function Assert-NewVersion([string]$version, [string]$latest) {
     }
 }
 
+# One release uses the original Windows signing workstation. All other releases
+# must still supply a SignPath-signed archive and the matching release proof.
+function Get-ReleaseArtifactName([string]$Version) {
+    if ($Version -ceq '0.2.29') { return 'Build-Windows-X64' }
+    return 'Signed-Windows-X64'
+}
+
 function Get-ReleasePlan([string]$commit) {
     $version = Get-StableVersion
     $main = Invoke-RestMethod "$api/branches/main" -Headers $headers
@@ -42,11 +49,16 @@ function Get-ReleasePlan([string]$commit) {
     $existing = Invoke-WebRequest "$api/git/ref/tags/$tag" -Headers $headers -SkipHttpErrorCheck
     if ($existing.StatusCode -ne 404) { throw "标签 $tag 已存在或无法核实，禁止覆盖。" }
     $stem = "WS-Nexus-$version-Windows-x64"
+    if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
+        $description = "消息工作台支持登录 WhatsApp 后边同步边回复。未匹配的私聊可收发消息和附件，匹配后关联客户中心已有档案，并按授权补空。适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先备份资料并从托盘完全退出旧版。首次解锁会升级至 v12，旧版无法打开升级后的资料库。`n`n下载 $stem-Setup.exe，核对 SHA256SUMS.txt 和数字签名后安装。也可完整解压 ZIP，运行 Install.cmd。本版使用原项目自签名证书并附时间戳，Windows 可能提示未知发布者。请保留系统保护设置，无需导入证书。`n`n[签名说明](https://github.com/$repo/blob/$commit/docs/CODE_SIGNING.md) · [隐私政策](https://github.com/$repo/blob/$commit/docs/PRIVACY.md)"
+    } else {
+        $description = "WS Nexus 客户工作台支持消息、群组和客户资料管理。适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请备份资料并完全退出旧版，下载 $stem-Setup.exe，核对 SHA256SUMS.txt 和数字签名后安装。也可完整解压 ZIP，运行 Install.cmd。`n`n[Code signing policy](https://github.com/$repo/blob/$commit/docs/CODE_SIGNING.md) · [隐私政策](https://github.com/$repo/blob/$commit/docs/PRIVACY.md)`n`nFree code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)"
+    }
     return @{
         tag_name = $tag
         target_commitish = $commit
         name = "WS Nexus $version 正式版 · Windows x64"
-        body = "WS Nexus 客户工作台支持消息、群组和客户资料管理。适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请备份资料并完全退出旧版，下载 $stem-Setup.exe，核对 SHA256SUMS.txt 和数字签名后安装。也可完整解压 ZIP，运行 Install.cmd。`n`n[Code signing policy](https://github.com/$repo/blob/$commit/docs/CODE_SIGNING.md) · [隐私政策](https://github.com/$repo/blob/$commit/docs/PRIVACY.md)`n`nFree code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)"
+        body = $description
         draft = $true
         prerelease = $false
     }
@@ -59,7 +71,10 @@ function Get-ReleaseProof($plan, $draft) {
     $stem = 'WS-Nexus-' + $plan.tag_name.Substring(1) + '-Windows-x64'
     $names = @("$stem-Setup.exe", "$stem.zip", 'SHA256SUMS.txt')
     if ($draft.assets.Count -ne $names.Count) { throw '发布附件数量错误。' }
-    $lines = @('WS-Nexus-Desktop/stable/signpath/v2', $repo, $draft.id, $plan.tag_name, $plan.target_commitish)
+    $domain = if ((Get-ReleaseArtifactName $plan.tag_name.Substring(1)) -ceq 'Build-Windows-X64') {
+        'WS-Nexus-Desktop/stable/v1'
+    } else { 'WS-Nexus-Desktop/stable/signpath/v2' }
+    $lines = @($domain, $repo, $draft.id, $plan.tag_name, $plan.target_commitish)
     foreach ($name in $names) {
         $items = @($draft.assets | Where-Object { $_.name -ceq $name })
         if ($items.Count -ne 1 -or $items[0].state -cne 'uploaded' -or

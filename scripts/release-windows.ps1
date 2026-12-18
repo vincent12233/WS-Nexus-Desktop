@@ -2,15 +2,25 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][long]$ArtifactId,
-    [Parameter(Mandatory)][string]$SignTool,
-    [Parameter(Mandatory)][string]$SevenZip,
+    [string]$SignTool,
+    [string]$MakeNsis,
+    [string]$SevenZip,
     [string]$Python = 'python',
     [switch]$Publish
 )
 . "$PSScriptRoot/stable-release.ps1"
 if (!$IsWindows) { throw '需要 Windows 发布电脑。' }
-$SignTool = (Resolve-Path $SignTool).Path
-$SevenZip = (Resolve-Path $SevenZip).Path
+. "$PSScriptRoot/windows-installer.ps1"
+if (!$SignTool) {
+    $sdk = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
+    if ($sdk) {
+        $SignTool = Get-ChildItem "$sdk/bin/10.*/x64/signtool.exe" -File -ErrorAction SilentlyContinue |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+}
+$SignTool = Resolve-ReleaseTool $SignTool 'signtool.exe'
+$SevenZip = Resolve-ReleaseTool $SevenZip '7z.exe' @("$env:ProgramFiles/7-Zip/7z.exe")
+$Python = Resolve-ReleaseTool $Python 'python.exe'
 
 . "$PSScriptRoot/signpath/verify.ps1"
 
@@ -28,6 +38,9 @@ try {
     $plan = Get-ReleasePlan $commit
     $version = $plan.tag_name.Substring(1)
     $stem = "WS-Nexus-$version-Windows-x64"
+    $expectedArtifact = Get-ReleaseArtifactName $version
+    $localSigning = $expectedArtifact -ceq 'Build-Windows-X64'
+    if ($MakeNsis -and !$localSigning) { throw '此版本必须使用 SignPath 已签名的安装器。' }
     $cert = Get-Item "Cert:\CurrentUser\My\$($pin.Thumbprint)"
     if (!$cert.HasPrivateKey -or $cert.NotAfter -lt (Get-Date) -or $cert.NotBefore -gt (Get-Date)) {
         throw '请核对本机项目证书及私钥。'
@@ -35,7 +48,7 @@ try {
 
     $artifact = Invoke-RestMethod "$api/actions/artifacts/$ArtifactId" -Headers $headers
     $run = Invoke-RestMethod "$api/actions/runs/$($artifact.workflow_run.id)" -Headers $headers
-    if ($artifact.expired -or $artifact.name -cne 'Signed-Windows-X64' -or
+    if ($artifact.expired -or $artifact.name -cne $expectedArtifact -or
         $run.head_repository.full_name -cne $repo -or $run.path -cne '.github/workflows/packages.yml' -or
         $run.head_sha -cne $commit -or $run.head_branch -cne 'main' -or
         $run.event -cne 'workflow_dispatch' -or $run.conclusion -cne 'success') {
@@ -50,33 +63,56 @@ try {
     if ("sha256:$((Get-FileHash "$work/build.zip").Hash)" -ne $artifact.digest) { throw '构建归档摘要错误。' }
     $archive = [IO.Compression.ZipFile]::OpenRead("$work/build.zip")
     try {
-        if ($archive.Entries.Count -ne 2) { throw '签名归档必须包含安装器和 ZIP。' }
-        foreach ($file in $setup,$zip) {
-            $entry = $archive.GetEntry([IO.Path]::GetFileName($file))
-            if (!$entry) { throw '签名归档文件名错误。' }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $file)
+        if ($localSigning) {
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne "$stem.zip") { throw '构建归档必须只包含对应版本的 ZIP。' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.Entries[0], "$work/input.zip")
+        } else {
+            if ($archive.Entries.Count -ne 2) { throw '签名归档必须包含安装器和 ZIP。' }
+            foreach ($file in $setup,$zip) {
+                $entry = $archive.GetEntry([IO.Path]::GetFileName($file))
+                if (!$entry) { throw '签名归档文件名错误。' }
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $file)
+            }
         }
     } finally { $archive.Dispose() }
-    Assert-SignedProjectFile $setup "$version+$commit" $SignTool
+    if ($localSigning) {
+        $MakeNsis = Get-ReleaseNSIS $MakeNsis $work
+        & $Python -X utf8 next/tests/windows_package.py "$work/input.zip"
+        $payload = "$work/app"
+        [IO.Compression.ZipFile]::ExtractToDirectory("$work/input.zip", $payload)
+        if ((Get-AuthenticodeSignature "$payload/Device/node.exe").Status -ne 'Valid') { throw 'Node.js 签名无效。' }
+        $changed = @{}
+        foreach ($name in $projectBinaries) {
+            Set-LocalReleaseSignature "$payload/$name" $version $commit $SignTool $pin
+            $changed[$name] = (Get-FileHash -LiteralPath "$payload/$name").Hash
+        }
+        $index = "$payload/Nexus.files.sha256"
+        $rows = Get-Content -LiteralPath $index | ForEach-Object {
+            $name = $_.Substring(66)
+            if ($changed.ContainsKey($name)) { "$($changed[$name])  $name" } else { $_ }
+        }
+        [IO.File]::WriteAllLines($index, [string[]]$rows, [Text.UTF8Encoding]::new($true))
+        [IO.Compression.ZipFile]::CreateFromDirectory($payload, $zip)
+        New-WindowsSetup $MakeNsis $payload $setup $version $commit
+        Set-LocalReleaseSignature $setup $version $commit $SignTool $pin
+    } else {
+        Assert-SignedProjectFile $setup "$version+$commit" $SignTool
+    }
     & $Python -X utf8 next/tests/windows_package.py $zip
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $app)
     if ((Get-AuthenticodeSignature "$app/Device/node.exe").Status -ne 'Valid') { throw 'Node.js 签名无效。' }
     foreach ($name in $projectBinaries) {
-        Assert-SignedProjectFile "$app/$name" "$version+$commit" $SignTool
+        if ($localSigning) {
+            Assert-ProjectMetadata "$app/$name" "$version+$commit"
+            Assert-LocalReleaseSigner (Get-AuthenticodeSignature -LiteralPath "$app/$name") $pin
+        } else {
+            Assert-SignedProjectFile "$app/$name" "$version+$commit" $SignTool
+        }
     }
     foreach ($notice in 'LICENSE.txt','third-party.txt','Fluent-System-Icons-LICENSE.txt','PRIVACY.md') {
         if (!(Test-Path -LiteralPath "$app/Notices/$notice" -PathType Leaf)) { throw "缺少声明 $notice" }
     }
-    & $SevenZip x $setup "-o$work/extracted" -y
-    $extracted = Join-Path "$work/extracted" '$PLUGINSDIR/WSNexus'
-    function Get-PayloadHashes([string]$folder) {
-        Get-ChildItem $folder -Recurse -File -Force | ForEach-Object {
-            "$([IO.Path]::GetRelativePath($folder, $_.FullName)) $((Get-FileHash -LiteralPath $_.FullName).Hash)"
-        }
-    }
-    if (Compare-Object (Get-PayloadHashes "$work/expanded") (Get-PayloadHashes $extracted) -CaseSensitive) {
-        throw '安装器与 ZIP 内容不一致。'
-    }
+    Assert-InstallerPayload $SevenZip $setup $app $work
     $sums = foreach ($file in $setup,$zip) {
         "$((Get-FileHash $file).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"
     }

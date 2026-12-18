@@ -68,6 +68,25 @@ using System.Reflection;
     $zip = Join-Path $stage $name
     python -X utf8 next/tests/windows_package.py $zip
     [void][IO.Directory]::CreateDirectory($dist)
+    # Rehearse the 0.2.29 NSIS step on a Windows runner before handing the ZIP to the
+    # original workstation. The unsigned rehearsal executable never enters dist or a release.
+    if (!$signed -and $env:GITHUB_ACTIONS -ceq 'true' -and $version -ceq '0.2.29') {
+        . "$PSScriptRoot/signpath/verify.ps1"
+        . "$PSScriptRoot/windows-installer.ps1"
+        try {
+            $qa = (New-Item -ItemType Directory "$build/installer-check").FullName
+            $compiler = Get-ReleaseNSIS '' $qa
+            $extractor = Resolve-ReleaseTool '' '7z.exe' @("$env:ProgramFiles/7-Zip/7z.exe")
+            foreach ($file in $projectBinaries) { Assert-ProjectMetadata "$publish/$file" "$version+$revision" }
+            New-WindowsSetup $compiler $publish "$qa/Setup.exe" $version $revision
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$qa/expanded")
+            Assert-InstallerPayload $extractor "$qa/Setup.exe" "$qa/expanded" $qa
+            dotnet run --project next/tests/WindowsSetup -c Release -- "$qa/expanded"
+        } catch {
+            Write-Host "::error title=Windows installer check::$($_.InvocationInfo.PositionMessage.Split([Environment]::NewLine)[0]) $($_.Exception.Message.Split([Environment]::NewLine)[0])"
+            throw
+        }
+    }
     [IO.File]::Copy($zip, (Join-Path $dist $name))
     if ($signed) {
         [IO.File]::Copy((Join-Path $stage 'update-next.json'), (Join-Path $dist 'update-next.json'))

@@ -12,6 +12,8 @@
 
 ## 检查下载包
 
+请先在 [GitHub 正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 核实版本，下载同一版的安装器或 ZIP 和 `SHA256SUMS.txt`，核对 SHA-256 后再运行。v0.2.29 计划沿用 v0.2.28 的项目自签名证书，附 DigiCert 时间戳。Windows 可能提示未知发布者。请保留系统保护设置，不要把项目证书加入受信任的根证书。
+
 请在 Windows 11 x64（内部版本 22621 或以上）把整个发布包解压到新文件夹。自包含版携带 .NET 和 Windows App SDK。完整包还包含设备直连组件和 Node.js，无需另装 Node.js 或 WAHA 即可选择设备直连。电脑还需要 Microsoft Edge WebView2 运行时。
 
 ## 安装前的隔离验收
@@ -32,7 +34,7 @@
 
 安装只针对当前用户，无需管理员权限，不添加开机启动，不联网更新。系统策略限制脚本或快捷方式时，请保留安全设置。仍可在完整解压目录直接双击 `Nexus.Windows.exe`。
 
-「工作区设置 → 版本检查」可手动检查已签名的 Windows x64 正式版本。密钥仅用于本次 GitHub 访问。下载前核对发布者签名，下载后复查大小、摘要和 ZIP，保存到下载目录下的 WS Nexus 文件夹。安装仍须先备份和完全退出。0.2.27 和 0.2.28 使用项目自签名证书。后续正式版须经 [SignPath 签名与发布校验](../../docs/RELEASE.md)，请在 GitHub 发布页核实版本和下载文件。
+v0.2.29 仅计划通过 GitHub 提供手动安装包，不提供应用内更新。安装前务必另存加密备份并完全退出托盘程序。此后的 Windows 正式版须经 [SignPath 签名与发布校验](../../docs/RELEASE.md)。
 
 ## 单独检查启动与资料库
 

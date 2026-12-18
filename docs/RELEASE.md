@@ -2,28 +2,40 @@
 
 GitHub Releases 仅发布正式版，标签固定为 `v主版本.次版本.修订号`。禁止发布候选版、预发布版、测试版或开发包。版本必须高于当前 Latest，已有标签及已发布附件不得覆盖。失败时停止，修复后再发布。
 
-## Windows 公共签名配置
+## Windows x64 发布准备
 
-免费签名申请须经 SignPath Foundation 审核。未获批或无法验证签名时停止发布，不回退到项目自签名。现有 v0.2.27、v0.2.28 使用原项目自签名，保留历史附件。[Code signing policy](CODE_SIGNING.md) · [隐私政策](PRIVACY.md)
+在同一个提交中同步 `next/Directory.Build.props`、`next/ui/package.json`、`next/ui/package-lock.json`（根版本及空包名的版本）和 `next/Mac/Info.plist` 的产品版本号。合入 main 后，不要预先创建标签。仅接受本仓库 [内部构建](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/packages.yml) 在 main 最新提交上成功生成的归档，保留期为 7 天。记录对应的数字归档 ID，工作流运行 ID 与归档 ID 不同。
+
+使用 Windows 11 x64 发布机，准备 PowerShell 7.4+、Python 3.11+、Windows SDK SignTool、7-Zip 和 WebView2。当前用户的个人证书库必须有与 `Assets/ReleaseSigner.cer` 配对的有效证书和私钥。通过 Git Credential Manager 登录，或在当前进程提供具有仓库内容和 Actions 写入权限的 `GH_TOKEN`。密钥保留在发布机上，不要上传私钥或提交凭据。
+
+### 仅 v0.2.29 使用原项目证书
+
+1. 在内部构建选择 `main` 和 `Windows`，关闭 `signpath`。记录成功任务的 `Build-Windows-X64` 归档 ID。保持归档内的原始 ZIP 不变。内部归档不能直接作为正式发布附件。
+2. 在原 Windows 签名机上使用与构建提交一致、没有未提交改动的 main 工作目录。脚本使用本机项目证书为主程序、Windows 和 Core 程序集及卸载程序签名，更新 `Nexus.files.sha256`，重打 ZIP，再封装并签名 Setup.exe。每份签名都需 DigiCert RFC 3161 时间戳。证书、私钥或时间戳不可用时停止发布。
+3. 按下方「签名机验收与发布」执行。发布说明须注明使用项目自签名证书，Windows 可能提示未知发布者。请提醒用户先备份并完全退出。首次解锁会保存旧库加密副本并升级至 v12，v0.2.28 及更早版本无法打开升级后的资料库。
+
+### v0.2.29 以后的版本使用 SignPath
+
+免费签名申请须经 SignPath Foundation 审核。未获批或无法验证签名时停止发布，不回退到项目自签名。保留已发布的历史附件。[Code signing policy](CODE_SIGNING.md) · [隐私政策](PRIVACY.md)
 
 1. 获批后，维护者在 GitHub 和 SignPath 启用多因素认证。按 [GitHub 集成说明](https://docs.signpath.io/trusted-build-systems/github) 为本仓库配置来源验证，限制为 main 上的 `.github/workflows/packages.yml` 和 GitHub 托管的 Windows 构建。签名策略必须要求人工批准。
 2. 与基金会核对并导入 [windows-binaries](../scripts/signpath/windows-binaries.xml) 和 [windows-setup](../scripts/signpath/windows-setup.xml) 两份配置，名称分别用文件名去掉扩展名。两次请求都传入同一 `version` 参数，格式为三段正式版号加 `+` 和完整提交哈希。仅签自有文件，保留上游文件原状。
 3. 设置 GitHub Actions 变量 `SIGNPATH_ORGANIZATION_ID`、`SIGNPATH_PROJECT_SLUG`、`SIGNPATH_POLICY_SLUG`。将仅能提交请求的令牌存入 Actions Secret `SIGNPATH_API_TOKEN`。切勿给令牌审批权，切勿将令牌写入仓库或日志。使用正式策略，不能用测试证书。
+4. 在内部构建选择 `main` 和 `Windows`，启用 `signpath`。先核对并批准四个程序文件，再批准使用这些文件封装的 Setup.exe。每次审批等待上限为一小时。记录成功任务的 `Signed-Windows-X64` 数字归档 ID。本机项目私钥仅用于授权发布摘要。
 
-## 发布 Windows x64 更新
+### 签名机验收与发布
 
-1. 在同一个提交中同步 `next/Directory.Build.props`、`next/ui/package.json`、`next/ui/package-lock.json`（根版本及空包名的版本）和 `next/Mac/Info.plist` 的产品版本号。合入 main 后，不要预先创建标签。
-2. 在 [内部构建](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/packages.yml) 选择 main、Windows，启用 `signpath`。先核对并批准四个程序文件，再批准使用这些文件封装的 Setup.exe。每次审批等待上限为一小时。记录成功任务的 `Signed-Windows-X64` 数字归档 ID。归档保留 7 天。未启用签名的构建仅供内部检查，无法作为正式发布输入。
-3. 在 Windows 11 x64 发布机的干净 main 目录执行下方命令。使用 PowerShell 7.4+、Python 3.11+、Windows SDK SignTool、7-Zip 和 WebView2。当前用户证书库中与 `Assets/ReleaseSigner.cer` 配对的私钥仅用于授权发布摘要。通过 Git Credential Manager 登录或在进程中提供具有仓库内容和 Actions 写入权限的 `GH_TOKEN`。
+从干净的 main 仓库根目录运行下列命令，将 `<数字归档ID>` 替换为上一步的数字。省略 `-Publish` 可只在本机完成该版本的签名、打包和验收，不创建 GitHub 草稿。
 
 ```powershell
-./scripts/release-windows.ps1 -ArtifactId $ArtifactId -SignTool $SignTool -SevenZip $SevenZip -Python $Python -Publish
+pwsh -NoProfile -File ./scripts/release-windows.ps1 -ArtifactId <数字归档ID> -Publish
 ```
 
-省略 `-Publish` 时只在本机验收，不创建草稿。各工具变量使用可执行文件的完整路径。脚本核对构建来源、提交、版本、摘要、Windows 信任链、发布者及时间戳，比较安装器与 ZIP 的内容，然后以临时资料检查安装、启动、同版切换与回退。
+脚本自动查找所需工具，默认使用 `python`。v0.2.29 封装安装器时会查找本机的 NSIS 3.13，如未找到，会下载指定版本并校验压缩包的 SHA-256。必要时可用 `-SignTool`、`-MakeNsis`（仅 v0.2.29）、`-SevenZip` 和 `-Python` 指定可执行文件的完整路径。
 
-4. 指定 `-Publish` 后，脚本新建非公开草稿，上传安装器、完整 ZIP 和 SHA256SUMS.txt，回下载校验，并在本机为提交、草稿 ID 和三个附件摘要签名。它自动触发 [正式发布](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/publish-stable.yml)。如果上传失败，检查并处理遗留草稿，切勿从网页直接发布。
-5. 等待发布任务成功，再核对 [Latest](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)。云端只验证签名和元数据，不执行草稿程序。仅当 main 未变、附件与签名一致且版本仍可用时，才设置 `draft=false`、`prerelease=false` 和 `make_latest=true`。普通推送仅检查发布规则，不会发布软件。
+1. 核对构建来源、提交、版本、摘要、发布者和时间戳。v0.2.29 核对原项目证书，后续版本核对 SignPath Foundation 和 Windows 信任链。脚本比较安装器与 ZIP 的内容，用临时资料检查安装、启动、同版切换与回退。
+2. 指定 `-Publish` 后，脚本新建非公开草稿，上传安装器、完整 ZIP 和 SHA256SUMS.txt，回下载校验，并在本机为提交、草稿 ID 和三个附件摘要签名。它自动触发 [正式发布](https://github.com/vincent12233/WS-Nexus-Desktop/actions/workflows/publish-stable.yml)。如果上传失败，检查并处理遗留草稿，切勿从网页直接发布。
+3. 等待发布任务成功，再核对 [Latest](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)、下载链接和文件摘要。云端只验证签名和元数据，不执行草稿程序。仅当 main 未变、附件与签名一致且版本仍可用时，才设置 `draft=false`、`prerelease=false` 和 `make_latest=true`。普通推送仅检查发布规则，不会发布软件。
 
 [标签保护规则](https://github.com/vincent12233/WS-Nexus-Desktop/rules/29840381) 拦截常见非正式标签。GitHub 网页仍允许有写权限的人手动设置发布类型，请统一使用以上流程。可在仓库根目录执行 `./scripts/check-release-policy.ps1` 离线检查规则。
 

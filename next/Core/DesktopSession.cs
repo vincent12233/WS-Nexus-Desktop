@@ -111,6 +111,28 @@ public sealed class DesktopSession : IDisposable
         lock(serial) return DispatchSerial(json);
     }
 
+    // Only the native host can select a browser profile. Its key is never a web RPC result.
+    internal string WebProfile(string session,string account,long generation)
+    {
+        lock(serial)
+        {
+            if(db==null || token==null || token!=session || mustLock || usage==null)
+                throw new InvalidOperationException("请先解锁桌面版加密工作区。");
+            return WhatsAppWeb.Profile(db,account,generation)??throw WhatsAppWeb.Changed();
+        }
+    }
+
+    // Capture the old key before a successful revoke/delete erases the binding.
+    // This never authorizes opening the profile, including for a paused assistant.
+    internal string? WebRemovalProfile(string session,string account)
+    {
+        lock(serial)
+        {
+            if(db==null || token==null || token!=session || mustLock || usage==null)return null;
+            return WhatsAppWeb.Profile(db,account,null);
+        }
+    }
+
     string DispatchSerial(string json)
     {
         long id = 0;
@@ -173,6 +195,9 @@ public sealed class DesktopSession : IDisposable
             throw new InvalidOperationException("工作区已替换或失去占用权限，请锁定后重新打开。");
         switch (action)
         {
+            case "web.peer":
+                if(usage==null)throw new InvalidOperationException("网页版客户核对仅限桌面版加密工作区。");
+                return WhatsAppWeb.Peer(db,args);
             case "catalogBridge.info" or "catalogBridge.start" or "catalogBridge.poll" or "catalogBridge.stop":
                 return catalog.Run(db,action,args,usage!=null);
             case "update.check" or "update.download" or "update.poll" or "update.stop":

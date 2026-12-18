@@ -299,7 +299,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     const devicesChanged=()=>{watchDevices=true;poll(true)}
     const touch=event=>{
       idle=Date.now()
-      if((event?.type==='input'||event?.type==='keydown')&&event.target.matches?.('textarea[data-chat-draft]'))return
+      // Activity in the isolated browser resets idle time but never edits the local snapshot.
+      if(event?.type==='nexus-web-activity'||(event?.type==='input'||event?.type==='keydown')&&event.target.matches?.('textarea[data-chat-draft]'))return
       interaction++
     }
     const resize=()=>{setWide(window.innerWidth>920);setDrawer(false)}
@@ -388,7 +389,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     document.addEventListener('visibilitychange',poll)
     // Windows and macOS use the first desk.version call as the mounted signal.
     poll(true).then(()=>{if(live)tick()})
-    for(const event of ['keydown','pointerdown','wheel','input']) window.addEventListener(event,touch)
+    const inputEvents=['keydown','pointerdown','wheel','input','nexus-web-activity']
+    for(const event of inputEvents) window.addEventListener(event,touch)
     return ()=>{
       live=false;clearInterval(schedule)
       window.removeEventListener('resize',resize)
@@ -398,7 +400,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
       window.removeEventListener('nexus-group-sync',devicesChanged)
       window.removeEventListener('focus',poll)
       document.removeEventListener('visibilitychange',poll)
-      for(const event of ['keydown','pointerdown','wheel','input']) window.removeEventListener(event,touch)
+      for(const event of inputEvents) window.removeEventListener(event,touch)
     }
   },[])
   useEffect(()=>{

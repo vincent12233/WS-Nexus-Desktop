@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Windows/WebChatPolicy.cs" Link="WebChatPolicy.cs" />
+  </ItemGroup>
+</Project>

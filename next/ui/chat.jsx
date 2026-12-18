@@ -27,7 +27,9 @@ import { DeviceImport, ActiveConnections } from './device.jsx'
 import { DeviceContact } from './device-contact.jsx'
 import { useDeviceHistory } from './device-history.jsx'
 import { InlineTranslation, copyTranslation, useTranslationTasks } from './inline-translation.jsx'
+import { WebSwitch, WebWorkbench } from './web-workbench.jsx'
 import './chat.css'
+import './web-workbench.css'
 
 const fields = {job:[Briefcase,'职业'],city:[MapPin,'所在城市'],years:[TrendUp,'投资年限']}
 
@@ -2113,6 +2115,27 @@ function InboxStatus({account,connections,go,notify,demo,login,expandScope,showL
 }
 
 export function Chat(props) {
+  const [web,setWeb]=useState(false)
+  const lastWeb=useRef('')
+  useLayoutEffect(()=>{setWeb(false)},[props.target])
+  if(!window.nexusWhatsAppWeb || props.demo || trial)return <ChatInbox {...props}/>
+  const enabled=web&&props.active
+  function enter(){
+    lastWeb.current=props.options?.seat_assistant||props.contacts.find(c=>c.threadId===props.person)?.account||lastWeb.current
+    setWeb(true)
+  }
+  function back(account){
+    setWeb(false)
+    if(account)props.go('chat',{role:'assistant',account,synced:true})
+  }
+  return <div class="wa-shell" data-web={web}>
+    {props.active&&!web&&<WebSwitch open={enter}/>}
+    {enabled&&<WebWorkbench {...props} initial={lastWeb.current} remember={code=>lastWeb.current=code} back={back}/>}
+    <ChatInbox {...props} active={props.active&&!web}/>
+  </div>
+}
+
+function ChatInbox(props) {
   const {contacts,person,active,openChat,target} = props
   const [unlinked,setUnlinked]=useState(null)
   const [drawer,setDrawer] = useState('')

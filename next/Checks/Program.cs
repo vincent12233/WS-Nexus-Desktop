@@ -71,6 +71,7 @@ try
     Check(Call("workspace.snapshot").GetRawText()==before.GetRawText(),"撤销不得改变客户");
     Call("session.lock");
     Console.WriteLine($"桌面会话 · {id} 次调用通过");
+    WebProfileChecks.Run(root,secret);
     using (var db = DesktopSession.Connect(":memory:", "", true)) WorkspaceChecks.Run(db);
     using (var db = DesktopSession.Connect(Path.Combine(root,"numbers.db"),secret,true)) RegistryChecks.Run(db);
     foreach(var run in new Action<Microsoft.Data.Sqlite.SqliteConnection>[] { CustomersChecks.Run, GroupsChecks.Run, BusinessChecks.Run, AssistantChecks.Run, IntegrationChecks.Run, ReportChecks.Run, MixedImportChecks.Run })

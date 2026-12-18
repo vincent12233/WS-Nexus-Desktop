@@ -124,14 +124,19 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         launchStage = "WebView2 control";
         browser = new WebView2 { AllowDrop = false, IsHitTestVisible = !scope.StartupCheck };
         launchStage = "Window";
-        window = new Window { Title = Title, Content = browser };
+        var surface = new Grid();
+        surface.Children.Add(browser);
+        window = new Window { Title = Title, Content = surface };
+        if (scope.Folder == null) webChat = new WebChatPane(surface, browser, window, WebEventAsync);
         launchStage = "Window theme";
         colors = new WindowColors(window, browser);
         customerWindow = new CustomerWindow(window, id => Activate(null, id));
         avatarWindow = new AvatarWindow(window, ReloadAvatar);
         window.AppWindow.Changed += (sender, change) =>
         {
-            if (change.DidVisibilityChange && !sender.IsVisible) ClearWindows();
+            if (!change.DidVisibilityChange) return;
+            if (!sender.IsVisible) ClearWindows();
+            else webChat?.RequestLayout();
         };
         window.Closed += (_, _) => ClearWindows();
         window.AppWindow.Closing += OnClosing;
@@ -169,6 +174,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
 
     private void ClearWindows()
     {
+        webChat?.Hide();
         avatarWindow.Clear();
         customerWindow.Clear();
     }
@@ -215,7 +221,10 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             var core = browser.CoreWebView2;
             RestrictBrowser(core, environment);
             if (scope.Folder == null)
-                await core.AddScriptToExecuteOnDocumentCreatedAsync("Object.defineProperty(window,'nexusBackupPicker',{value:true})");
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("""
+                    Object.defineProperty(window,'nexusBackupPicker',{value:true});
+                    Object.defineProperty(window,'nexusWhatsAppWeb',{value:true});
+                    """);
             await core.AddScriptToExecuteOnDocumentCreatedAsync("""
                 (() => {
                   Object.defineProperty(window, 'nexusAvatarWindow', {value: true});
@@ -239,6 +248,11 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
             {
                 if (closing || failed || message.Source != Address || sender.Source != Address) return;
                 var json = message.WebMessageAsJson;
+                if (json == "\"nexus-web-hide\"")
+                {
+                    webChat?.Hide();
+                    return;
+                }
                 if (closeRequested && json == "\"nexus-drafts-queued\"")
                 {
                     draftsQueued.TrySetResult();
@@ -406,13 +420,15 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 {
                     workspaceOpen = false;
                     workspaceEpoch++;
+                    webChat?.Close();
                     ClearWindows();
                 }
             }
             var epoch = workspaceEpoch;
+            var layout = webChat?.LayoutVersion;
             await previous;
             if (failed) return;
-            var reply = await Task.Run(() => session!.Dispatch(json));
+            var reply = await DispatchWebAsync(json, epoch, layout) ?? await Task.Run(() => session!.Dispatch(json));
             if (!closing && browser.CoreWebView2.Source == Address)
             {
                 browser.CoreWebView2.PostWebMessageAsJson(reply);
@@ -433,17 +449,29 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
 
     private async Task ApplyDesktopReplyAsync(string request, string response)
     {
-        // A transfer may have a large request body. The compact success response is sufficient.
+        // A device disconnect may also return "cleared". It must never touch the web login.
         if (response.Length < 512 &&
-            (response.Contains("\"restored\":true") || response.Contains("\"cleared\":true")))
+            (response.Contains("\"restored\":true") || response.Contains("\"cleared\":true") ||
+             response.Contains("\"created\":true") && request.Contains("\"session.recovery\"")))
         {
             using var restore = JsonDocument.Parse(response);
             var change = restore.RootElement.GetProperty("result");
-            if (change.Flag("restored") || change.Flag("cleared"))
+            using var operation = JsonDocument.Parse(request);
+            bool replaced = operation.RootElement.GetProperty("action").GetString() switch
+            {
+                "maintenance.restore" => change.Flag("restored"),
+                "maintenance.reset" => change.Flag("cleared"),
+                "session.recovery" => change.Flag("created"),
+                _ => false
+            };
+            if (replaced)
             {
                 workspaceEpoch++;
+                workspaceOpen = localSession = false;
                 ClearWindows();
-                if (localSession && notices != null) await notices.ClearAsync();
+                try { webChat?.ForgetAll(); }
+                catch (Exception) { window.Title = Title + " · 网页缓存清理失败，请在手机上检查关联设备"; }
+                if (notices != null) await notices.ClearAsync();
             }
             return;
         }
@@ -489,6 +517,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
                 workspaceEpoch++;
                 workspaceOpen = action != "session.lock";
             }
+            webChat?.Close();
             ClearWindows();
         }
         if (!ok) return;
@@ -522,6 +551,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     {
         if (closing || failed) return;
         failed = true;
+        webChat?.Close();
         ClearWindows();
         RemoveTray();
         if (scope.StartupCheck) { _ = ExitAsync(); return; }
@@ -564,6 +594,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     {
         if (closeRequested) return;
         closeRequested = true;
+        webChat?.Close();
         ClearWindows();
         await Task.Yield();
         try

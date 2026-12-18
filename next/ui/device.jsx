@@ -19,7 +19,7 @@ const offline={
   FAILED:'会话连接失败，请在本机 WAHA 中检查登录状态。'
 }
 
-export function DeviceImport({row,go,close,refresh,notify,fromChat=false}) {
+export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAuthorization}) {
   const account=row.code
   const seat=seatRole(row.role)
   const label=roleName(row.role)
@@ -220,7 +220,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false}) {
       {phase==='setup'&&!operation&&(blocked?<div class="mt-stack">
         <p>{config.paused?'接收已暂停。请在自动化中心检查本助理的接收范围。':'请先在助理授权中开启一对一聊天记录导入。不会开启模型或媒体权限。'}</p>
         {config.paused?<button class="btn" onClick={()=>leave('automation',{tab:'feeds'})}>查看接收范围</button>:
-          <button class="btn" onClick={()=>leave('enrich',{tab:'coverage',authorize:true})}>检查助理授权</button>}
+          <button class="btn" onClick={editAuthorization||(()=>leave('enrich',{tab:'coverage',authorize:true}))}>检查助理授权</button>}
       </div>:<form class="mt-stack" onSubmit={probe} autoComplete="off">
         {seat&&<label class="field">接入方式<select value={config.transport} onChange={e=>reset(e.currentTarget.value)}>
           <option value="waha">本机 WAHA</option><option value="device">设备直连</option>

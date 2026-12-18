@@ -51,7 +51,7 @@ function useList(action,params,{active,revision,notify}) {
   return data?.action===action&&data.dependency===dependency?data.result:null
 }
 
-function Authorize({accounts,initial,close,refresh,go}) {
+export function Authorize({accounts,initial,close,refresh,go}) {
   const [record,setRecord]=useState(accounts.find(a=>a.account===initial)||accounts[0])
   const [error,setError]=useState('')
   const update=patch=>setRecord({...record,...patch})

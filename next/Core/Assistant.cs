@@ -129,8 +129,13 @@ public static partial class Assistant
     static object Rooms(ModuleDb sql,JsonElement args)
     {
         string role=SeatRole(args);
-        var accounts=sql.Rows("SELECT code,enabled AND scope='all' AND binding<>'',nickname FROM maintenance_account WHERE role=$p0 ORDER BY code",
-            r=>new {code=r.GetString(0),enabled=r.GetBoolean(1),nickname=r.GetString(2)},role);
+        var accounts=sql.Rows("""
+            SELECT code,enabled AND scope='all' AND binding<>'',nickname,transport='deleted' AS deleted
+            FROM maintenance_account a WHERE role=$p0 AND (transport<>'deleted' OR
+                ($p1 AND EXISTS(SELECT 1 FROM as_room r WHERE r.account=a.code)))
+            ORDER BY deleted,code
+            """,r=>new {code=r.GetString(0),enabled=r.GetBoolean(1),nickname=r.GetString(2),deleted=r.GetBoolean(3)},
+            role,args.Flag("includeDeleted"));
         var account=args.Text("account");
         if(account=="") account=accounts.FirstOrDefault()?.code??"";
         var filter=args.Text("filter");
@@ -333,7 +338,7 @@ public static partial class Assistant
                 WHEN m.scope='none' THEN '接收已暂停' ELSE '允许本机接收' END,coalesce(m.generation,0)
         FROM ws_account a LEFT JOIN as_auth p ON p.account=a.code
         LEFT JOIN maintenance_account m ON m.code=a.code
-        WHERE a.code<>'' AND coalesce(m.role,'assistant')='assistant' ORDER BY a.code
+        WHERE a.code<>'' AND coalesce(m.role,'assistant')='assistant' AND m.transport IS NOT 'deleted' ORDER BY a.code
         """,r => new { account=r.GetString(0),archive=r.GetBoolean(1),model=r.GetBoolean(2),media=r.GetBoolean(3),
             mode=r.GetString(4),language=r.GetString(5),block=r.GetBoolean(6),records=r.GetInt32(7),pending=r.GetInt32(8),state=r.GetString(9),generation=r.GetInt32(10) });
 
@@ -569,7 +574,8 @@ public static partial class Assistant
 
     static void CheckBinding(ModuleDb sql,JsonElement args,string account)
     {
-        if(args.TryGetProperty("generation",out _) && Maintenance.Generation(sql,account)!=args.Int("generation"))
+        if(Maintenance.IsDeleted(sql,account) ||
+            args.TryGetProperty("generation",out _) && Maintenance.Generation(sql,account)!=args.Int("generation"))
             throw new InvalidOperationException("账号绑定已变化，请重新核对来源。");
     }
 
@@ -740,12 +746,13 @@ public static partial class Assistant
             WHERE account=$p0 AND phone=$p1 AND message IS NULL
             """,values[0],values[1]):0;
         long linkedThread=exact&&last>0&&latestPendingId==0?LinkedThread(sql,last,args.Text("account"),args.Text("phone")):0;
-        var composer=latestPendingId>0?Workspace.WaitingComposer(sql,args.Text("account"),args.Text("phone")):null;
+        bool deleted=exact && Maintenance.IsDeleted(sql,args.Text("account"));
+        var composer=latestPendingId>0?Workspace.WaitingComposer(sql,args.Text("account"),args.Text("phone"),deleted):null;
         bool unread=latestPendingId>0 && sql.Id("""
             SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_waiting_unread u ON u.pending=p.id
             WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL LIMIT 1
             """,values[0],values[1])!=0;
-        return new {rows,total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,composer,unread};
+        return new {rows,total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,composer,unread,deleted};
     }
 
     internal static long LinkedThread(ModuleDb sql,int last,string account,string phone)=>sql.Id($"""

@@ -2,7 +2,7 @@
 const jid=value=>typeof value==='string'?value.replace(/:\d+(?=@)/,''):'';
 const direct=id=>/^\d+@(lid|s\.whatsapp\.net)$/.test(id);
 const identifiable=id=>direct(id) || /^[\d-]+@g\.us$/.test(id);
-export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()/1000),strictAliases=false){
+export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()/1000),strictAliases=false,allowUnclassified){
     const states=new Map(saved),aliases=new Map(),changed=new Set(),confirmed=new Set();
     const ambiguous=new Set();
     const unmatched={lid:new Set(),pn:new Set()};
@@ -56,7 +56,12 @@ export function archiveGate(saved=[],save=()=>{},clock=()=>Math.floor(Date.now()
         link(id,other);
         const ids=[id,aliases.get(id)].filter(Boolean);
         if(strictAliases && ids.some(key=>ambiguous.has(key)))return false;
-        if(!ready && !ids.some(key=>confirmed.has(key)))return false;
+        if(!ready && !ids.some(key=>confirmed.has(key))){
+            // Only an explicit, current private scope covering both archive states
+            // can accept an unclassified peer. Never relax a known boundary below.
+            const phone=ids.find(key=>key.endsWith('@s.whatsapp.net'));
+            if(!phone || other && !ids.includes(jid(other)) || !allowUnclassified?.(phone,aliases.get(phone)))return false;
+        }
         if(needsAlias(id))return false;
         return ids.every(key=>{
             const bound=states.get(key)??0;
@@ -102,7 +107,7 @@ export async function archiveSnapshot(socket,auth,live){
     do{
         if(!live())throw Error('socket changed');
         const prev=state.version;
-        const reply=await socket.query({tag:'iq',attrs:{to:'s.whatsapp.net',xmlns:'w:sync:app:state',type:'set'},
+        const reply=await socket.query({tag:'iq',attrs:{to:'@s.whatsapp.net',xmlns:'w:sync:app:state',type:'set'},
             content:[{tag:'sync',attrs:{},content:[{tag:'collection',attrs:{name,version:String(prev),return_snapshot:String(!prev)}}]}]},20000);
         const node=reply.content?.find(x=>x.tag==='sync')?.content?.find(x=>x.tag==='collection' && x.attrs.name===name);
         if(!node || reply.attrs.type!=='result' || node.attrs.type==='error' || node.content?.some?.(x=>x.tag==='error'))throw Error('archive index unavailable');

@@ -39,7 +39,7 @@ internal sealed partial class DirectClient : IDisposable
     internal bool CheckingCustomers=>Volatile.Read(ref customerRequest)!=null;
     internal string? TakeCustomerRequest()=>Interlocked.Exchange(ref customerRequest,null);
     bool AllPrivate=>role=="assistant" && scope=="" && known==null;
-    volatile bool active,media,archiveWaiting,includeArchived;
+    volatile bool active,media,archiveWaiting,archiveLimited,includeArchived;
     volatile string verifiedArchive="";
     string historySync="";
     // Only the reader advances this counter. A fast reconnect or archive
@@ -54,6 +54,8 @@ internal sealed partial class DirectClient : IDisposable
     internal string Error=>state.Error;
     internal string Connection=>state.Connection;
     internal bool ArchiveWaiting=>archiveWaiting;
+    internal bool ArchiveLimited=>archiveLimited;
+    internal bool ContactsPaused=>archiveWaiting || archiveLimited;
     internal int MediaIssues {get;private set;}
     internal bool ArchiveVerified=>includeArchived && !archiveWaiting && Connection!="" && verifiedArchive==Connection;
 
@@ -161,7 +163,7 @@ internal sealed partial class DirectClient : IDisposable
 
     internal string HistorySync=>Volatile.Read(ref historySync);
     internal bool CanRetryArchive=>AllPrivate && active && Status=="WORKING" &&
-        !archiveWaiting && verifiedArchive==Connection &&
+        !archiveWaiting && (verifiedArchive==Connection || ArchiveLimited) &&
         HistorySync is "directory-error" or "recent" or "expired" or "declined" or "phone-offline" or "error" or "timeout" or "empty" or "busy";
 
     internal void RetryArchive(int approval)
@@ -230,7 +232,8 @@ internal sealed partial class DirectClient : IDisposable
 
     void Fail(string reason,string status="FAILED")
     {
-        archiveWaiting=false;
+        archiveWaiting=archiveLimited=false;
+        verifiedArchive="";
         state=new(status,reason);
         sending?.Result.TrySetException(Unknown());
         if(!stop.IsCancellationRequested)stop.Cancel();
@@ -257,7 +260,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind is "connecting" or "paired" or "reconnecting")
                 {
                     TakeCustomerRequest();
-                    archiveWaiting=false;
+                    archiveWaiting=archiveLimited=false;
                     verifiedArchive="";
                     Volatile.Write(ref historySync,"");
                     selection=null;
@@ -274,7 +277,7 @@ internal sealed partial class DirectClient : IDisposable
                 {
                     var id=data.Text("connectionId");
                     if(!Guid.TryParseExact(id,"D",out _))throw new InvalidDataException();
-                    archiveWaiting=false;
+                    archiveWaiting=archiveLimited=false;
                     verifiedArchive="";
                     Volatile.Write(ref historySync,"");
                     approvalVersion++;
@@ -284,12 +287,27 @@ internal sealed partial class DirectClient : IDisposable
                 }
                 var packetConnection=data.Text("connectionId");
                 if(packetConnection!="" && packetConnection!=Connection)continue;
+                if(kind=="archive-limited")
+                {
+                    // The helper acknowledged the private message scope on this socket.
+                    // Contact data and explicitly archived packets still need an actual index.
+                    if(active && role=="assistant" && includeArchived && Status=="WORKING" &&
+                        packetConnection!="" && packetConnection==Connection)
+                    {
+                        if(verifiedArchive==packetConnection)approvalVersion++;
+                        verifiedArchive="";
+                        archiveLimited=true;
+                        archiveWaiting=false;
+                    }
+                    continue;
+                }
                 if(kind is "archive-wait" or "archive-ready")
                 {
                     if(Status=="WORKING" && (role=="assistant" || data.Text("connectionId")==Connection))
                     {
                         archiveWaiting=kind=="archive-wait";
                         verifiedArchive=archiveWaiting?"":packetConnection;
+                        archiveLimited=false;
                         if(archiveWaiting)approvalVersion++;
                     }
                     continue;
@@ -353,6 +371,7 @@ internal sealed partial class DirectClient : IDisposable
                 else if(kind=="private-text" && sending is { } current && data.Text("key")==current.Id &&
                     data.Text("phone")==current.Target && data.Flag("outgoing"))
                 {
+                    if(data.Flag("archived") && (!ArchiveVerified || packetConnection!=Connection))continue;
                     current.Echo=data.GetProperty("at").GetInt64();
                     current.Ack=Workspace.MergeAck(current.Ack,Ack(data));
                 }

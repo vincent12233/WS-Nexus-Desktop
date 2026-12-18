@@ -497,7 +497,7 @@ function Retention(props) {
   const [args,apply]=useFilter({account:'',cutoff:''})
   const [plan,preview]=useState(null)
   const [confirm,ask]=useState(null)
-  const accounts=useQuery(props,'accounts')
+  const accounts=useQuery(props,'accounts',{includeDeleted:true})
   const {run,busy,problem,reset}=useTask()
   const choose=change=>{apply(change);preview(null);reset()}
   const inspect=({offset=0}={})=>run(async()=>{
@@ -514,11 +514,11 @@ function Retention(props) {
   })
   if (!accounts || accounts.error) return <Loading data={accounts}/>
   return <>
-    <p class="mt-hint">私聊默认长期保留。请先停用指定助理，再按 UTC 零点预览。带补档或业务证据、助手记录、附件、标记、未读或草稿的会话受保护。未关联的私聊会保留。</p>
+    <p class="mt-hint">私聊默认长期保留。请选择已停用或删除的助理，按 UTC 零点预览。带补档或业务证据、助手记录、附件、标记、未读或草稿的会话受保护。未关联的私聊会保留。</p>
     <div class="toolbar">
-      <select aria-label="已停用的普通助理" value={args.account} onChange={e=>choose({account:e.target.value})}>
-        <option value="">选择已停用的普通助理</option>
-        {accounts.rows.filter(r=>r.role==='assistant' && !r.enabled).map(r=><option key={r.code} value={r.code}>{accountName(r)}</option>)}
+      <select aria-label="已停用或删除的普通助理" value={args.account} onChange={e=>choose({account:e.target.value})}>
+        <option value="">选择已停用或删除的普通助理</option>
+        {accounts.rows.filter(r=>r.role==='assistant' && !r.enabled).map(r=><option key={r.code} value={r.code}>{accountName(r)}{r.deleted?' · 已删除':''}</option>)}
       </select>
       <label>截止日（UTC） <input type="date" value={args.cutoff} max={new Date().toISOString().slice(0,10)} onInput={e=>choose({cutoff:e.target.value})}/></label>
       <button class="btn primary" disabled={!args.account || !args.cutoff || busy} onClick={()=>inspect()}>预览清理范围</button>
@@ -568,6 +568,7 @@ function AccountRows(props) {
   const {filters,filter,log,selected,refresh,notify}=props
   const accounts=useQuery(props,'accounts')
   const [device,setDevice]=useState(null)
+  const [pendingPairings,setPendingPairings]=useState([])
   const opened=useRef(null)
   useEffect(()=>{
     const target=props.target
@@ -606,6 +607,10 @@ function AccountRows(props) {
     </div>
     <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。可选择手机直连或本机 WAHA。发送须逐条确认。锁定后仅保留已开启的后台接收，助理可在客户会话内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
     {!props.demo&&!trial&&<ActiveConnections {...props}/>}
+    {pendingPairings.length>0&&<div class="mt-error" role="alert">
+      账号 {pendingPairings.join('、')} 在当前工作区已失效，但本机仍留有配对资料。请在手机 WhatsApp 的「已关联设备」中退出这台电脑。
+      <button class="link" onClick={()=>setPendingPairings([])}>知道了</button>
+    </div>}
     {problem}
     <Grid data={{rows:filtered}} headers={['编号与绑定','用途','状态','接收范围','操作']} empty="没有符合条件的账号"
       row={row=><tr key={row.code} aria-selected={row.code===selected}>
@@ -637,30 +642,39 @@ function AccountRows(props) {
             onClick={()=>props.go('enrich',{tab:'import',account:row.code})}>导入此助理私聊</button>}
           {row.role!=='monitor' && <button class="link" onClick={()=>props.go('chat',{role:row.role,account:row.code})}>会话</button>}
           <button class="link" onClick={()=>log(row.code)}><History/>日志</button>
+          <button class="link mt-delete" disabled={busy} title={'删除账号 · '+who(row.code)}
+            onClick={()=>show({row,operation:'delete'})}>删除</button>
         </div></td>
       </tr>}/>
     {device && props.active && <DeviceImport {...props} row={device} close={()=>setDevice(null)}/>}
-    {modal && <AccountForm {...props} {...modal} close={()=>show(null)}/>}
+    {modal && <AccountForm {...props} {...modal} close={()=>show(null)}
+      pairingLeft={code=>setPendingPairings(list=>[...new Set([...list,who(code)])])}/>}
   </>
 }
-function AccountForm({row,operation,defaultRole,close,notify,refresh,filter}) {
+function AccountForm({row,operation,defaultRole,close,notify,refresh,filter,demo,pairingLeft}) {
   const binding=operation==='bind'
+  const deleting=operation==='delete'
   const keepHistory=binding && row?.role==='assistant'
   const [form,set]=useState({role:row?.role || defaultRole || 'assistant',code:row?.code || '',scope:binding?'none':row.scope,
     transport:preferred(row?.role||defaultRole),binding:'',nickname:row?.nickname || ''})
   const change=delta=>set(old=>({...old,...delta}))
   const [confirm,check]=useState(false)
   const {run,busy,problem}=useTask()
-  const title={bind:'登记本机绑定',scope:'接收范围',rename:'更改显示名',pause:'停用账号',revoke:'撤销授权'}[operation]
+  const title={bind:'登记本机绑定',scope:'接收范围',rename:'更改显示名',pause:'停用账号',revoke:'撤销授权',delete:'删除账号'}[operation]
+  const blocked=busy || ((deleting||keepHistory||operation==='revoke') && !confirm)
   const stopping=operation==='revoke' || operation==='pause' || (operation==='scope' && form.scope==='none')
   const save=event=>{
     event.preventDefault()
+    if(blocked)return
     run(async()=>{
-      await api('account',{...form,revision:row?.revision || 0,operation,confirm})
+      const values=deleting?{code:row.code,role:row.role}:form
+      const result=await api('account',{...values,revision:row?.revision || 0,operation,confirm})
       if (binding) filter({role:'',state:'',search:''})
+      if (deleting&&result?.pairingCleared===false)pairingLeft(row.code)
       close()
-      notify('已保存本机设置')
+      notify(deleting?'已删除账号 '+who(row.code)+'，客户资料和历史会话已保留。':'已保存本机设置')
       await refresh()
+      if (deleting&&!demo&&!trial) window.dispatchEvent(new Event('nexus-devices'))
     })
   }
   return <Modal title={title+(row?' · '+who(row.code):'')} close={()=>{if(!busy) close()}}>
@@ -691,9 +705,18 @@ function AccountForm({row,operation,defaultRole,close,notify,refresh,filter}) {
         我确认这是原助理 {row.code} 的同一账号。将沿用历史会话和待关联私聊。若更换账号，请取消并使用新编号。</label>}
       {operation==='revoke' && <label><input type="checkbox" checked={confirm} onChange={e=>check(e.target.checked)}/>
         确认撤销绑定。{form.role==='monitor'?'下一次绑定将启用新的群目录。':'原编号仅供历史查询，后续需改用新编号。'}</label>}
+      {deleting&&<>
+        <p><strong>{accountName(row)}</strong>{row.phoneTail&&' · 登录号码尾号 '+row.phoneTail}</p>
+        <p>将从账号管理移除此账号，停止该账号在当前工作区的收发并解除授权。客户资料和历史会话会保留。</p>
+        {row.role!=='third'&&<p class="mt-hint">如需解除 WhatsApp 设备关联，请在手机的「已关联设备」中退出这台电脑。</p>}
+        <p class="mt-hint">{row.role==='monitor'?'之后可通过「新增账号」重新绑定监控号，新旧群目录相互独立。':
+          '编号 '+row.code+' 仅供历史查询，不能复用。再次添加账号需使用新编号。'}</p>
+        <label><input type="checkbox" checked={confirm} disabled={busy} onChange={e=>check(e.target.checked)}/>
+          我确认从当前工作区删除{row.role==='monitor'?'监控号':'账号 '+row.code}</label>
+      </>}
       {problem}
       <div class="form-actions"><button type="button" class="btn" disabled={busy} onClick={close}>取消</button>
-        <button type="submit" class="btn primary" disabled={busy || ((keepHistory||operation==='revoke') && !confirm)}>{title}</button></div>
+        <button type="submit" class={deleting?'btn mt-danger':'btn primary'} disabled={blocked}>{title}</button></div>
     </form>
   </Modal>
 }

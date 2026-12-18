@@ -20,6 +20,7 @@
 .mt .toolbar select { max-width: 255px }
 .mt-actions { display: flex; flex-wrap: wrap; gap: 6px 13px; align-items: center }
 .mt-actions button { display: inline-flex; min-height: 24px; gap: 4px; align-items: center; white-space: nowrap }
+.mt-actions .link.mt-delete { color: var(--alert) }
 .mt-actions svg { width: 15px; height: 15px }
 .mt-compare { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 1px; border: 1px solid var(--rule); background: var(--rule); border-radius: 10px; overflow: hidden }
 .mt-compare div { display: grid; gap: 6px; padding: 14px; color: var(--quiet); font-size: 13px; background: var(--paper) }

@@ -266,7 +266,10 @@ public sealed class DesktopSession : IDisposable
             "customers" => Customers.Run(db,action,args),
             "groups" => Groups.Run(db,action,args),
             "business" => Business.Run(db,action,args),
-            "maintenance" => Maintenance.Run(db,action,args),
+            "maintenance" => Maintenance.Run(db,action,args,code=>{
+                if(code=="")groups.Stop();
+                else device.StopAccount(db,code);
+            }),
             "assistant" => Assistant.Run(db,action,args),
             "desk" => Desk.Run(db,action,args,sweeps.Revision+model.Revision),
             "analytics" => Analytics.Run(db,action,args),

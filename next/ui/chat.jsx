@@ -562,9 +562,10 @@ function SyncSummary({account,connections,login,notify,go}) {
   const rows=connections.rows.filter(matches),errors=connections.errors.filter(matches)
   const attention=rows.some(r=>r.canRetryArchive||r.historySync==='unsupported')
   const paused=rows.some(r=>r.phase==='reconnecting'||r.archiveWaiting)
+  const limited=rows.some(r=>r.archiveLimited)
   const history=rows.some(r=>['requested','accepted','retrying'].includes(r.historySync)||r.recovering)
   const label=errors.length?'有连接已停止':paused?'正在恢复连接':attention?'历史需核对':
-    history?'正在同步历史':!rows.length?'登录 WhatsApp':rows.length===1?'助理 '+rows[0].account+' 已连接':rows.length+' 个助理已连接'
+    history?'正在同步历史':limited?'接收中 · 后台核对归档':!rows.length?'登录 WhatsApp':rows.length===1?'助理 '+rows[0].account+' 已连接':rows.length+' 个助理已连接'
   const added=rows.reduce((n,r)=>n+r.added+(r.transport==='device'||r.phase==='waiting'?0:r.linked+r.pending),0)
   const connect=()=>{setOpen(false);login()}
   return <>
@@ -1013,9 +1014,9 @@ function useSharedDraft(write,notify,onRejected,refresh,identity,copyVersion) {
   return {draft,type,flush,record,load,clearDelivered,notice,dialog,copies,file,setAttachment}
 }
 
-function ReadOnlyDraft({draft,incoming}) {
+function ReadOnlyDraft({draft,incoming,deleted=false}) {
   return <div class="compose">
-    <p role="status">账号已停用或撤权，仅可查看历史。{(incoming || draft) && '下方文字仍可复制。'}</p>
+    <p role="status">{deleted?'账号已删除':'账号已停用或撤权'}，仅可查看历史。{(incoming || draft) && '下方文字仍可复制。'}</p>
     {incoming && <textarea aria-label="客户来信" value={incoming} readOnly/>}
     {draft && <textarea aria-label="回复草稿" value={draft} readOnly/>}
   </div>
@@ -1245,8 +1246,13 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
     let current=true
     const ids=new Set(history.messages.concat(history.evidence).map(m=>m.id))
     if(quoted)ids.add(quoted.id)
-    request('receipts',{ids:[...ids]}).then(({facts,deliveryWarning,pendingReply,receipts,latestInsert,changes=[],reactions=[]})=>{
+    request('receipts',{ids:[...ids]}).then(({facts,deliveryWarning,pendingReply,receipts,latestInsert,changes=[],reactions=[],readOnly=history.readOnly,deleted=history.deleted})=>{
       if(!current)return
+      if(readOnly&&!history.readOnly){
+        setTool(null)
+        setSelected(null)
+        setQuoted(null)
+      }
       setExtra(prev=>prev.facts===facts?prev:{...prev,facts})
       if(history.deliveryWarning&&!deliveryWarning&&!contact.hasDraft&&drafts.clearDelivered())setQuoted(null)
       const responses=new Map(reactions.map(m=>[m.id,m]))
@@ -1275,7 +1281,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
           ...revoked&&{myReaction:'',peerReaction:''},
           ...revoked&&!update.preserved&&{filename:'',star:false,pin:false,reaction:''}}
       }
-      setHistory(h=>({...h,deliveryWarning,pendingReply,backfilled:h.backfilled||latestInsert>h.latestInsert&&latestInsert!==contact.lastId,
+      setHistory(h=>({...h,readOnly,deleted,deliveryWarning,pendingReply,backfilled:h.backfilled||latestInsert>h.latestInsert&&latestInsert!==contact.lastId,
         messages:h.messages.map(apply),evidence:h.evidence.map(apply)}))
     }).catch(e=>{if(current)notify(e.message)})
     return ()=>{current=false}
@@ -1679,7 +1685,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
         {online&&<small class={tooLong?'attention':''} role="status">附言 {draftLength} / 1024
           {tooLong?' · 请缩短附言后再在线发送':draftLength>0&&/\.(mp3|wav)$/i.test(drafts.file.filename)?' · 带附言的音频将按文档发送':''}</small>}
       </div>}
-      {history?.readOnly ? <ReadOnlyDraft draft={draft} incoming={incoming}/> : <form class="compose" onSubmit={send}>
+      {history?.readOnly ? <ReadOnlyDraft draft={draft} incoming={incoming} deleted={history.deleted}/> : <form class="compose" onSubmit={send}>
         {local.statusLine(send)}
         {replying&&!busy&&history?.deliveryWarning&&<div class="seat-warning" role="status">{history.deliveryWarning}</div>}
         {history&&replying&&drafts.copies()}
@@ -1768,6 +1774,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
       manage={()=>{setTool(null);go('accounts',{role:'assistant',tab:'accounts',code:contact.account})}}/>:
     tool?.handoff?<ReplyHandoff item={tool.handoff} request={request} save={send} saving={busy} saveError={local.error}
       close={()=>{local.clear();setTool(null)}}/>:tool&&<ChatTools {...{tool,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,flush,openTranslation}} readOnly={history?.readOnly}
+      contactsPaused={device?.archiveWaiting||device?.archiveLimited}
       generation={history?.generation} sendTicket={sendTicket} attachDraft={canAttach?attachDraft:null} backfill={backfill.start}
       quote={online&&!drafts.file?message=>{
         setQuoted(message);setTool(null);setMulti([])
@@ -1962,7 +1969,7 @@ function WaitingThread({item:{account,phone,lastPendingId},revision,active,setDr
   }
   const linked=page?.linkedThread
   const latest=!offset&&!page?.newer&&!page?.loading&&!text&&!direction
-  const compose=page?.composer&&!demo&&!trial
+  const compose=page?.composer&&!page.deleted&&!demo&&!trial
   useEffect(()=>{
     const pane=scroller.current
     if(!active||!latest||!page?.unread||!compose||preview||!pane)return
@@ -2032,9 +2039,10 @@ function WaitingThread({item:{account,phone,lastPendingId},revision,active,setDr
     </div>
     {page?.newer&&!linked&&<button class="link chat-latest" onClick={()=>move(0)}><ArrowDown/>有新增消息 · 查看最新</button>}
     {linked?<div class="chat-waiting chat-linked">
-      <button class="link" disabled={scanning} onClick={scan}>{scanning?'正在检查问答…':'检查本会话补档'}</button>
+      {!page.deleted&&<button class="link" disabled={scanning} onClick={scan}>{scanning?'正在检查问答…':'检查本会话补档'}</button>}
       <button class="btn primary" onClick={()=>openChat(linked)}>打开已关联会话<ArrowRight/></button>
     </div>:
+    page?.deleted?<ReadOnlyDraft deleted draft={page.composer?.draft}/>:
     compose?<WaitingComposer key={page.composer.generation}
       {...{account,phone,lastPendingId,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}}/>:
       page?.latestPendingId?<div class="chat-waiting">请在桌面工作区连接助理后回复</div>:null}
@@ -2044,7 +2052,7 @@ function WaitingThread({item:{account,phone,lastPendingId},revision,active,setDr
   </section>
 }
 
-function ChatLogin({account,connections,close,go,refresh,notify}) {
+function ChatLogin({account,stoppedTicket,connections,close,go,refresh,notify}) {
   const [rows,setRows]=useState(null)
   const [device,setDevice]=useState(null)
   const [error,setError]=useState('')
@@ -2052,8 +2060,9 @@ function ChatLogin({account,connections,close,go,refresh,notify}) {
     let live=true
     call('maintenance.accounts').then(({rows})=>{
       if(!live)return
+      // A completed device.stop may still be visible until the next device.list poll.
       const available=rows.filter(r=>r.role==='assistant'&&r.binding&&r.enabled&&r.scope==='all'&&
-        (!account||r.code===account)&&!connections.rows.some(c=>c.account===r.code))
+        (!account||r.code===account)&&!connections.rows.some(c=>c.account===r.code&&c.ticket!==stoppedTicket))
       if(available.length===1)setDevice(available[0])
       else setRows(available)
     }).catch(e=>{if(live)setError(e.message)})
@@ -2068,7 +2077,7 @@ function ChatLogin({account,connections,close,go,refresh,notify}) {
   </Modal>
 }
 
-function InboxStatus({account,connections,go,notify,demo,login,showList,choose,hasChats}) {
+function InboxStatus({account,connections,go,notify,demo,login,expandScope,showList,choose,hasChats}) {
   const matches=r=>r.role==='assistant'&&(!account||r.account===account)
   const rows=connections.rows.filter(matches),errors=connections.errors.filter(matches)
   return <section class="chat-center">
@@ -2082,9 +2091,9 @@ function InboxStatus({account,connections,go,notify,demo,login,showList,choose,h
       {hasChats?<button class="btn primary" onClick={showList}>请选择会话</button>:
         <h3>{rows.length?'等待 WhatsApp 私聊消息':'还没有私聊消息'}</h3>}
       {!demo&&!trial&&<>
-        <p>{rows.some(r=>r.knownOnly||r.peer)?'当前接收范围有限。如需同步全部私聊，请停止对应连接后重新选择接收范围。':
+        <p>{rows.some(r=>r.knownOnly||r.followCustomers||r.peer)?'要同步范围外的号码，请在对应助理下选择「切换到全部私聊」，重新核对身份和接收范围。':
           '确认账号和接收范围后，手机或 WAHA 返回的私聊会显示在会话列表中。按号码对照客户中心，未匹配号码也能在线回复，后续同号自动关联，不新建客户。'}</p>
-        <ActiveConnections inChat connections={{rows,errors}} go={go} notify={notify}/>
+        <ActiveConnections inChat connections={{rows,errors}} go={go} notify={notify} expandScope={expandScope}/>
         {!rows.length&&<button class="btn primary" onClick={login}>登录 WhatsApp 并同步私聊</button>}
       </>}
       <div class="chat-empty-actions">
@@ -2227,16 +2236,16 @@ export function Chat(props) {
     {current&&!paused&&!collapsed&&<Divider key={'profile/'+current.threadId+'/'+current.id} side="profile" label="客户资料宽度" configure={configure}/>}
     {drawer && <button class="chat-scrim" onClick={()=>setDrawer('')} aria-label="关闭浮层"/>}
     {translator&&<InlineTranslation item={translator} close={()=>translate(null)} saved={saved} go={props.go} notify={props.notify}/>}
-    {login&&<ChatLogin {...props} account={typeof login==='string'?login:seat.account} close={()=>setLogin(false)}/>}
+    {login&&<ChatLogin {...props} account={login.account||seat.account} stoppedTicket={login.stoppedTicket} close={()=>setLogin(false)}/>}
     {picker}{bookModal}<People login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>
-    {unlinked&&!paused?<WaitingThread active={active&&!drawer&&!login&&!choose&&!book} key={unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin(unlinked.account)} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
+    {unlinked&&!paused?<WaitingThread active={active&&!drawer&&!login&&!choose&&!book} key={unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
       current&&!paused ? <Thread {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator} drawer={drawer} key={current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :
       <InboxStatus {...props} account={seat.account} hasChats={!!(contacts.length||props.waitingCount)}
-        login={()=>setLogin(true)} showList={showList} choose={()=>setChoose(true)}/>}
+        login={()=>setLogin(true)} expandScope={setLogin} showList={showList} choose={()=>setChoose(true)}/>}
   </div>
 }
 
@@ -2471,7 +2480,7 @@ function ReactionPicker({online=false,current,busy,choose}){
   </div>
 }
 
-function ChatTools({tool,generation,sendTicket,quote,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation}) {
+function ChatTools({tool,generation,sendTicket,contactsPaused,quote,demo,go,openChat,insert,extra,contact,draft,notify,afterChange,close,setMulti,incoming,readOnly,historySearch,locate,flush,attachDraft,backfill,openTranslation}) {
   const {threadId,account,id:customerId}=contact
   const [tab,setTab]=useState(tool.tab||(tool.items?'selected':readOnly?'history':'home'))
   const [items,setItems]=useState(tool.items||[])
@@ -2642,7 +2651,7 @@ function ChatTools({tool,generation,sendTicket,quote,demo,go,openChat,insert,ext
         <p>私聊文字{extra.archive?'可以导入':'尚未允许导入'}，附件{extra.media?'可以接收':'尚未允许接收'}。</p>
         <p>接收文件夹{extra.feed==='本机接收'?'正在使用':extra.feed==='已暂停'?'已暂停':'尚未设置'}。已记录 {extra.batches} 批，其中 {extra.failed} 批需要检查。</p>
         <p>{extra.model?'已授权 AI 分析此会话':'尚未授权 AI 分析此会话'}。翻译方式为「{extra.mode}」。分析与翻译不会代发消息。</p>
-        {!trial&&!demo&&!readOnly&&<DeviceContact contact={contact}/>}
+        {!trial&&!demo&&!readOnly&&(contactsPaused?<small>归档核对完成后可查询设备联系人和头像。</small>:<DeviceContact contact={contact}/>)}
         <button class="btn" onClick={()=>jump('automation',{tab:'batches',account})}>查看接收批次</button>
         <button class="btn" onClick={()=>jump('enrich',{tab:'coverage',account})}>核对私聊记录</button>
         <button class="btn" onClick={()=>assist('会话摘要')}>查看助手与翻译</button>
@@ -2822,7 +2831,7 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
   },[target])
   useEffect(()=>{
     let live=true
-    const timer=setTimeout(()=>call('assistant.rooms',{role,query,filter,offset,account}).then(result=>{
+    const timer=setTimeout(()=>call('assistant.rooms',{role,query,filter,offset,account,includeDeleted:true}).then(result=>{
       if(!live)return
       if(offset&&!result.rooms.length)return setOffset(offset-200)
       setData({...result,query,filter,offset})
@@ -2840,7 +2849,7 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
         <button class="link" onClick={()=>go('accounts',{role,tab:'accounts'})}>账号管理</button></header>
       <div class="chat-filter"><select class="control" aria-label="当前账号" value={account} onChange={e=>setAccount(e.currentTarget.value)}>
         {data&&!seat&&account&&<option value={account}>{account}（不可用）</option>}
-        {data?.accounts.map(a=><option key={a.code} value={a.code}>{a.nickname?a.nickname+' · ':''}{a.code}{!a.enabled?'（已停用）':''}</option>)}
+        {data?.accounts.map(a=><option key={a.code} value={a.code}>{a.nickname?a.nickname+' · ':''}{a.code}{a.deleted?'（已删除，仅历史）':!a.enabled?'（已停用）':''}</option>)}
       </select></div>
       {online&&seat?.enabled&&<div class="seat-access">
         <span>{!row?'仅本机':pending||row.watching.length+' 个群接收中'}</span>
@@ -2891,7 +2900,7 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
     </aside>
     {catalog&&active&&seat?.enabled&&row?.ticket===catalog.ticket&&<SeatDirectory row={row} initial={catalog.initial} open={open} close={()=>setCatalog(null)}/>}
     {id&&seat?<RoomThread notes={notes} quotes={quotes} key={role+account+'-'+id} {...{role,account,id,notify,refresh,reload,setDrawer,row,directory,manage,revision}}
-      liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} enabled={seat.enabled}/>:
+      liveUnread={data.rooms.find(r=>r.id===id)?.unread} active={active&&!drawer} enabled={seat.enabled} deleted={seat.deleted}/>:
       <div class="empty-chat"><h2>{boxNames[role]}</h2>
         <p>{row?'从在线群目录选择要接收的群，或打开本机会话。':seat?'选择本机会话。历史与草稿按账号独立保存。':'先添加独立账号，再记录本机会话。'}</p>
         <button class="btn" onClick={()=>go('accounts',{role,tab:'accounts'})}>管理{boxNames[role]}账号</button>
@@ -2899,7 +2908,7 @@ function RoomDesk({notes,quotes,panels,drawer,setDrawer,role,target,choose,notif
   </div>
 }
 
-function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,reload,active,setDrawer,row,directory,manage,revision,liveUnread}) {
+function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,deleted,reload,active,setDrawer,row,directory,manage,revision,liveUnread}) {
   const [view,setView]=useState({query:'',offset:0})
   const [preview,setPreview]=useState(0)
   useEffect(()=>setPreview(0),[view])
@@ -3223,7 +3232,7 @@ function RoomThread({notes,quotes,role,account,id,notify,refresh,enabled,reload,
           <Send/>{page.needsFileReview?'在线发送':page.needsReview?'核对上次发送':page.deliveryWarning?'重新发送':'在线发送'}
         </button>}
       </div>}
-    </form>:<ReadOnlyDraft draft={drafts.draft} incoming={incoming}/>)}
+    </form>:<ReadOnlyDraft draft={drafts.draft} incoming={incoming} deleted={deleted}/>)}
     {review&&active&&review.row.ticket===row?.ticket&&<SeatSend {...{busy,submit}} item={review} close={()=>setReview(null)}>
       {review.proof.file&&!/\.(pdf|xlsx)$/i.test(review.proof.file.filename)&&<Attachment content={review.proof.file}/>}
     </SeatSend>}

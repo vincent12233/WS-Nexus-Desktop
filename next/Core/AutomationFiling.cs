@@ -19,7 +19,7 @@ public static partial class Automation
                              ELSE '' END blocked,coalesce(m.generation,0) generation,coalesce(m.transport,'device') transport
                     FROM ws_account w LEFT JOIN maintenance_account m ON m.code=w.code
                     LEFT JOIN auto_feed f ON f.account=w.code LEFT JOIN as_auth h ON h.account=w.code
-                    WHERE w.code<>'' AND coalesce(m.role,'assistant')='assistant'
+                    WHERE w.code<>'' AND coalesce(m.role,'assistant')='assistant' AND m.transport IS NOT 'deleted'
                 ), jobs AS (
                     SELECT b.account,count(*) batches,sum(b.state='失败') failed,max(b.stamp) latest,
                         sum(b.digest GLOB 'wa:*') wa

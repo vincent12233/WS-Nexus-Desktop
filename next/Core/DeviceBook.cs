@@ -36,7 +36,7 @@ internal sealed partial class DeviceImport
         public void ExpireBook()
         {
             if(book is {} current && (current.Cancel.IsCancellationRequested || current.Approval!=ApprovalVersion ||
-                phase=="reconnecting" || direct!=null && (direct.Status!="WORKING" || direct.ArchiveWaiting)))StopBook();
+                phase=="reconnecting" || direct!=null && (direct.Status!="WORKING" || direct.ContactsPaused)))StopBook();
         }
 
         public object Book(SqliteConnection db,string action,JsonElement args)
@@ -48,7 +48,7 @@ internal sealed partial class DeviceImport
                 if(!args.Flag("confirm") || args.Int("approval",-1)!=ApprovalVersion)
                     throw new InvalidOperationException("请重新核对助理并确认读取通讯录。");
                 if(contact!=null || known!=null || phone=="" || phase is not ("online" or "waiting" or "syncing") ||
-                    direct!=null && (direct.Status!="WORKING" || direct.ArchiveWaiting))
+                    direct!=null && (direct.Status!="WORKING" || direct.ContactsPaused))
                     throw new InvalidOperationException("请确认助理已在线，接收范围为全部私聊，并等待归档核对完成。");
                 if(book!=null)throw new InvalidOperationException("正在读取此助理的通讯录，请稍后再试。");
                 var cts=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
@@ -73,7 +73,7 @@ internal sealed partial class DeviceImport
                     WHERE EXISTS(SELECT 1 FROM crm_excluded WHERE phone IN (value,substr(value,2)))
                     """,r=>r.GetString(0),JsonSerializer.Serialize(page.Select(r=>r.Phone))).ToHashSet();
                 var rows=page.Where(row=>row.Phone!=phone && !excluded.Contains(row.Phone)).ToArray();
-                if(current.Approval!=ApprovalVersion || direct!=null && (direct.Status!="WORKING" || direct.ArchiveWaiting))
+                if(current.Approval!=ApprovalVersion || direct!=null && (direct.Status!="WORKING" || direct.ContactsPaused))
                     throw Changed();
                 current.Offset+=page.Length;
                 bool more=current.Offset<result.Rows.Length;

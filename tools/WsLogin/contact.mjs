@@ -114,7 +114,7 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         controller.request=request;
         lookups.set(thumbnail,controller);
         const {signal}=controller;
-        const permitted=()=>active() && !signal.aborted && /^\+[1-9]\d{6,14}$/.test(phone) && !own({phone,identity:address(phone)}) &&
+        const permitted=()=>ready() && active() && !signal.aborted && /^\+[1-9]\d{6,14}$/.test(phone) && !own({phone,identity:address(phone)}) &&
             includes(phone) && (photo===false && !thumbnail || (photo===true && media()));
         const approved=permitted() && await allowed(address(phone));
         const valid=()=>approved && permitted() && permits(address(phone));

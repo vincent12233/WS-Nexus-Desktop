@@ -261,7 +261,8 @@ public static partial class Workspace
                 """,r=>new {id=r.GetInt32(0),myReaction=r.GetString(1),peerReaction=r.GetString(2)},
                 threadId,scoped?ids.GetRawText():"[]");
             int facts=Int("SELECT count(*) FROM as_fact f JOIN ws_message m ON m.id=f.message WHERE f.result IS NULL AND m.thread=$p0",threadId);
-            return new {facts,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,
+            var (readOnly,deleted,_)=ThreadAccess(data,threadId);
+            return new {facts,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,readOnly,deleted,
                 receipts=rows.ToDictionary(x=>x.id,x=>x.label)};
         }
 

@@ -64,7 +64,8 @@ internal sealed partial class DeviceImport
             linked,pending,duplicate,skipped,invalid,excluded,rounds,lastComplete,added,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
             includeArchived,archivedReceived,lastHistory,lastLive,historySync=direct?.HistorySync,mediaIssues=direct?.MediaIssues??client?.MediaIssues??0,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
-            archiveWaiting=direct?.ArchiveWaiting??false,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
+            archiveWaiting=direct?.ArchiveWaiting??false,archiveLimited=direct?.ArchiveLimited??false,
+            background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(resumeAt-Environment.TickCount64+999)/1000):0
         };
 
@@ -804,6 +805,7 @@ internal sealed partial class DeviceImport
 
         public CancellationToken ContactToken(bool photo)
         {
+            if(direct?.ContactsPaused==true)throw new InvalidOperationException("请等待设备核对归档状态后再查询联系人。");
             if(photo&&!receiveMedia)throw new InvalidOperationException("请先在本次连接中开启媒体权限。");
             return cancel.Token;
         }

@@ -13,7 +13,7 @@ internal static class GroupsCatalog
         SELECT a.binding,a.enabled AND a.scope='all' AND a.binding<>'',a.revision,coalesce(f.paused,0),coalesce(f.version,0),
             f.account IS NOT NULL AND f.generation<>a.generation
         FROM maintenance_account a LEFT JOIN auto_feed f ON a.code=f.account
-        WHERE a.code='' AND a.role='monitor'
+        WHERE a.code='' AND a.role='monitor' AND a.transport<>'deleted'
         """,r=>new Monitor(r.GetString(0),r.GetBoolean(1),r.GetInt64(2),r.GetBoolean(3),r.GetInt64(4),r.GetBoolean(5))).SingleOrDefault();
 
     internal static bool GroupId(string key)=>Regex.IsMatch(key,@"\A[0-9]{5,20}(?:-[0-9]{5,20})?@g\.us\z");

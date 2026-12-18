@@ -187,11 +187,12 @@ public static partial class Automation
                 SELECT w.code,coalesce(a.generation,0),coalesce(f.folder,''),coalesce(f.paused,0),coalesce(f.version,0),
                     coalesce(f.generation,-1),a.code IS NULL OR (a.enabled AND a.scope='all' AND a.binding<>'')
                 FROM ws_account w LEFT JOIN maintenance_account a ON w.code=a.code
-                LEFT JOIN auto_feed f ON w.code=f.account WHERE a.code IS NULL OR a.role IN ('assistant','monitor') ORDER BY w.code
+                LEFT JOIN auto_feed f ON w.code=f.account
+                WHERE a.code IS NULL OR a.role IN ('assistant','monitor') AND a.transport<>'deleted' ORDER BY w.code
                 """,r=>new {account=r.GetString(0),generation=r.GetInt64(1),folder=r.GetString(2),paused=r.GetBoolean(3),
                     version=r.GetInt64(4),stale=r.GetInt64(5)>=0&&r.GetInt64(1)!=r.GetInt64(5),allowed=r.GetBoolean(6)}),
             seats=sql.Rows("""
-                SELECT code,role FROM maintenance_account WHERE role IN ('vip','support') ORDER BY role,code
+                SELECT code,role FROM maintenance_account WHERE role IN ('vip','support') AND transport<>'deleted' ORDER BY role,code
                 """,r=>new {account=r.GetString(0),role=r.GetString(1)}),
             failed=Automation.Failures(sql)
         };
@@ -385,7 +386,8 @@ public static partial class Automation
         {
             var account=a.GetProperty("account").GetString() ?? throw new ArgumentException("请指定接收账号");
             var current=Maintenance.Generation(sql,account);
-            if (current!=a.Int("generation",-1) || sql.Id("SELECT 1 FROM ws_account WHERE code=$p0",account)!=1)
+            if (current!=a.Int("generation",-1) || sql.Id("SELECT 1 FROM ws_account WHERE code=$p0",account)!=1 ||
+                Maintenance.IsDeleted(sql,account))
                 throw new InvalidOperationException("账号绑定已变化，请重新选择");
             var source=sql.Rows("""
                 SELECT generation,folder,paused,version FROM auto_feed WHERE account=$p0

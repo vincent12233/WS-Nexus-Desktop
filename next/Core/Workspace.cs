@@ -203,10 +203,10 @@ public static partial class Workspace
     private static InvalidOperationException Changed() => new("资料已变化，请刷新后重新核对。");
     private static InvalidOperationException Missing() => new("找不到该会话，请刷新。");
 
-    static bool ReadOnly(ModuleDb sql,int threadId) => sql.Id("""
-        SELECT 1 FROM ws_thread t JOIN maintenance_account a ON a.code=t.account
-        WHERE t.id=$p0 AND (a.enabled=0 OR a.binding='' OR a.role<>'assistant')
-        """,threadId)==1;
+    static (bool readOnly,bool deleted,long generation) ThreadAccess(ModuleDb sql,int threadId)=>sql.Rows("""
+        SELECT a.enabled=0 OR a.binding='' OR a.role<>'assistant',a.transport='deleted',a.generation
+        FROM ws_thread t JOIN maintenance_account a ON a.code=t.account WHERE t.id=$p0
+        """,r=>(r.GetBoolean(0),r.GetBoolean(1),r.GetInt64(2)),threadId).SingleOrDefault();
 
     internal static void RequireIdentity(ModuleDb sql,JsonElement args)
     {
@@ -220,7 +220,7 @@ public static partial class Workspace
 
     internal static void RequireWritable(ModuleDb sql,int threadId)
     {
-        if (ReadOnly(sql,threadId)) throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
+        if (ThreadAccess(sql,threadId).readOnly) throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
     }
 
     internal static void CheckReply(ModuleDb data,int threadId,string text,string? account=null)
@@ -733,8 +733,9 @@ public static partial class Workspace
                 ORDER BY m.id
                 """, AsMessage, threadId);
             var (deliveryWarning,pendingReply)=DeliveryStatus(threadId);
+            var (readOnly,deleted,generation)=ThreadAccess(data,threadId);
             return new { threadId, messages, anchor, draft, lastId, latestInsert=LatestInsert(threadId), draftFile=FileFor(threadId), hasMore, hasNext, evidence,
-                generation=Maintenance.Generation(data,Text(args,"account",30)),readOnly=ReadOnly(data,threadId),
+                generation,readOnly,deleted,
                 deliveryWarning,pendingReply };
         }
 

@@ -122,6 +122,7 @@ export function privateChannel(phone,seed,emit,active,autoBackfill=()=>true,perm
                 else status('returned');
         },
         async open(){
+            if(online)return;
             online=true;
             try{lid=base(await socket.signalRepository.lidMapping.getLIDForPN(peer));}catch{/* PN addressing remains available. */}
             if(!active())return;

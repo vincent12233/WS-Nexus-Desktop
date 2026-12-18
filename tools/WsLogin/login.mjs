@@ -50,7 +50,13 @@ function connect(restore){
     // Only an explicit customer-center grant permits list changes on this socket.
     let known,followCustomers=false;
     const inbox=privateMode || groupChat;
-    const archive=archiveGate(auth.archive(),auth.saveArchive,undefined,desktopPrivate);
+    const archive=archiveGate(auth.archive(),auth.saveArchive,undefined,desktopPrivate,
+        desktopPrivate?unclassifiedPeer:undefined);
+    const inboxReady=()=>archive.ready || !!archiveGrant && active();
+    function unclassifiedPeer(peer,alias){
+        const number=privateNumber(peer);
+        return number && archiveGrant?.covers('+'+number) && !selfAddress(peer) && !selfAddress(alias);
+    }
     let groupFiles=false;
     let archiveWork,archiveRetry,finishArchiveAttempt;
     const firstArchiveAttempt=new Promise(resolve=>{finishArchiveAttempt=resolve;});
@@ -64,10 +70,10 @@ function connect(restore){
                 const blocked=await archiveSnapshot(current,auth.state,live);
                 if(!live())return;
                 archive.snapshot(blocked,desktopGroups?jid=>jid.endsWith('@g.us'):undefined);emit('archive-ready');
-                if(canSync())void requestDirectory(true);
+                if(!archiveGrant && canSync())void requestDirectory(true);
             }catch{
                 if(live()){
-                    emit('archive-wait');
+                    if(!archiveGrant)emit('archive-wait');
                     archiveRetry=setTimeout(()=>void syncArchive(),30000);archiveRetry.unref();
                 }
             }
@@ -77,7 +83,7 @@ function connect(restore){
     async function allowed(jid,alt,at){
         if(desktopPrivate && (selfAddress(jid) || selfAddress(alt)))return false;
         archive.link(jid,alt);
-        if(!archive.ready)await (archiveWork??firstArchiveAttempt);
+        if(!inboxReady())await (archiveWork??firstArchiveAttempt);
         if(!transportLive())return false;
         if(archive.needsAlias(jid)){
             try{
@@ -105,10 +111,9 @@ function connect(restore){
     }
     async function requestDirectory(automatic){
         if(directoryBusy())return;
-        // Desktop login cannot read history before scope confirmation. Once the archive
-        // gate opens, request it immediately, retaining the automatic deduplication window.
+        // Wait for a verified index or explicit consent covering both archive states.
         if(initialSync){
-            if(!archive.ready)return;
+            if(!inboxReady())return;
             initialSync=false;
         }else if(automatic){
             // Reconnects may already be receiving unsolicited history.
@@ -119,10 +124,10 @@ function connect(restore){
         await fetchDirectory(automatic);
     }
     async function fetchDirectory(automatic){
-        if(directoryBusy() || !archive.ready)return;
+        if(directoryBusy() || !inboxReady())return;
         const started=recentRequest=Date.now();
         // Catch up incremental chat changes after each connection, including a brief reconnect.
-        current.resyncAppState(['regular','regular_low','regular_high'],false).catch(()=>{
+        if(archive.ready)current.resyncAppState(['regular','regular_low','regular_high'],false).catch(()=>{
             // A directory refresh must not overwrite a desktop history request or its result.
             if(transportLive() && canSync() && started===recentRequest && !(desktopPrivate && requestId))
                 emit('private-sync',{result:'directory-error'});
@@ -288,7 +293,12 @@ function connect(restore){
         });
     }
     function add(scope){
-        if(chats.has(scope.phone))return;
+        // Restored channels were attached before the socket came online. Renew
+        // a single scope (or register a reply) without waiting for the index.
+        if(chats.has(scope.phone)){
+            if(desktopPrivate && online)void chats.get(scope.phone).open();
+            return;
+        }
         const chat=privateChannel(scope.phone,scope.anchor,emit,()=>!stopped && socket===current,()=>!known && !canSync(),archive.permits,remember);
         chats.set(scope.phone,chat);chat.attach(current);
         if(online)void chat.open();
@@ -332,13 +342,19 @@ function connect(restore){
         // In-flight history retains the old callback, invalid after a scope change.
         function grantArchived(cmd,peer){
             if(!desktopPrivate)return;
-            if(cmd.includeArchived!==true){archiveGrant=undefined;return;}
+            if(cmd.includeArchived!==true){
+                if(archiveGrant && !archive.ready)emit('archive-wait');
+                archiveGrant=undefined;
+                return;
+            }
             if(!active() || cmd.action==='add' && !/^\+[1-9]\d{6,14}$/.test(peer))
                 throw Error('invalid conversation grant');
-            const granted=(phone,key)=>archiveGrant===granted && active() &&
-                (peer?peer===phone:known?known.has(phone):canSync()) && archive.archived(phone.slice(1)+'@s.whatsapp.net',key) &&
+            const granted=(phone,key)=>granted.covers(phone) && archive.archived(phone.slice(1)+'@s.whatsapp.net',key) &&
                 !ownMember({identity:key?.remoteJid,phone});
+            granted.covers=phone=>archiveGrant===granted && active() &&
+                (peer?peer===phone:known?known.has(phone):canSync());
             archiveGrant=granted;
+            if(!archive.ready)emit('archive-limited');
         }
         let historyMedia;
         const media=mediaInbox(emit,downloadContentFromMessage,()=>mediaEnabled && transportLive(),
@@ -434,7 +450,7 @@ function connect(restore){
                 if(item.reactions?.length)item=await withReactions(item,peer);
                 const regular=await allowed(address,lid?pn:alt,item.messageTimestamp);
                 if(regular ? !includes(phone) || !archive.permits(address,pn,item.messageTimestamp) : !archived?.(phone,item.key))continue;
-                if(regular)contacts?.observe(phone,item);
+                if(regular && archive.ready)contacts?.observe(phone,item);
                 if(mediaEnabled)media.offer(item,phone,received,!regular);
                 if(known || !regular){
                     // Receive directly without a channel or automatic history lookup per contact.
@@ -451,6 +467,7 @@ function connect(restore){
         }
         function deliverBatch(data){
             if(!canSync() || !transportLive())return;
+            if(!archive.ready && data.people.length)return;
             contacts?.directory(data.people);
             return emit('private-batch',data);
         }
@@ -479,8 +496,8 @@ function connect(restore){
             const directory=directoryType(batch.syncType) && !batch.fullHistorySyncOnDemandRequestMetadata?.requestId &&
                 !batch.peerDataRequestSessionId;
             const offer=directory || currentRequest(batch)?historyMedia:undefined;
-            if(!archive.ready)await (archiveWork??firstArchiveAttempt);
-            if(!transportLive() || !archive.ready)return;
+            if(!inboxReady())await (archiveWork??firstArchiveAttempt);
+            if(!transportLive() || !inboxReady())return;
             batch=privateBatch(batch);
             for(const c of chats.values())c.historyBatch(batch);
             if(!canSync())return;
@@ -554,7 +571,8 @@ function connect(restore){
             }
             if(cmd.action==='portrait'){
                 const {id,phone}=cmd;
-                const data=online && chats.has(phone) && /^\+[1-9]\d{5,14}$/.test(phone)?await portraitData(current,phone):'';
+                const data=online && (!desktopPrivate || archive.ready) && chats.has(phone) &&
+                    /^\+[1-9]\d{5,14}$/.test(phone)?await portraitData(current,phone):'';
                 if(transportLive())emit('private-portrait',{id,phone,data:archive.permits(phone.slice(1)+'@s.whatsapp.net')?data:''});
                 return;
             }
@@ -584,7 +602,7 @@ function connect(restore){
             }
             if(desktopPrivate && cmd.action==='desktop-retry-sync'){
                 if(cmd.connectionId!==connectionId || !active())return;
-                if(directoryBusy() || !archive.ready)emit('private-sync',{result:'busy'});
+                if(directoryBusy() || !inboxReady())emit('private-sync',{result:'busy'});
                 else await requestDirectory(false);
                 return;
             }
@@ -603,6 +621,8 @@ function connect(restore){
                     followCustomers=cmd.followCustomers===true;
                     known=new Set(cmd.known);
                     if(updating){
+                        // A roster refresh can narrow the grant but cannot add archive consent.
+                        if(cmd.includeArchived===false)grantArchived(cmd);
                         for(const phone of inbound.keys())if(!known.has(phone))inbound.delete(phone);
                         if(checking && cmd.request===checking.request)checking.resolve(true);
                         return;
@@ -618,6 +638,7 @@ function connect(restore){
                         return media.offer(item,phone,false,archived,true);
                 };
                 historyMedia=desktopPrivate && active() && canSync() && mediaEnabled && cmd.historyMedia===true?offer:undefined;
+                if(desktopPrivate)for(const [phone,chat] of chats)if(includes(phone))void chat.open();
                 resumeOffline();
                 initialSync=desktopPrivate && canSync() && cmd.initialSync===true;
                 if(canSync())await requestDirectory(cmd.automatic===true);
@@ -898,7 +919,7 @@ function connect(restore){
         }
         auth.save(data);
         // Pairing can deliver the index key in the first offline batch. Recheck
-        // immediately so its following messages wait for a verified snapshot.
+        // immediately so a pending index need not wait for the retry timer.
         if(desktopPrivate && !awaitingGrant && active() && data.myAppStateKeyId && !archive.ready){
             if(archiveWork)archiveWork=archiveWork.then(syncArchive);
             else void syncArchive();
@@ -922,6 +943,7 @@ function connect(restore){
             ++revision; retries=0; emit('online',{connectionId});
             online=true;
             if(desktopGroups)return;
+            if(desktopPrivate){void syncArchive();return;}
             if(inbox){await syncArchive();if(!transportLive() || !online)return;}
             for(const chat of chats.values())void chat.open();
             if(!privateMode && (targetTitle || allGroups)){void syncGroups();directoryTimer=setInterval(()=>void syncGroups(true),300000);directoryTimer.unref();}

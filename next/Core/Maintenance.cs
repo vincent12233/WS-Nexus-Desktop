@@ -123,6 +123,10 @@ public static partial class Maintenance
 
     public static long Generation(ModuleDb sql,string code) =>
         sql.Id("SELECT generation FROM maintenance_account WHERE code=$p0",code);
+    // A missing maintenance row grants legacy local access. Keep retired codes reserved,
+    // with no usable transport, even when there are no conversations referencing them.
+    internal static bool IsDeleted(ModuleDb sql,string code) =>
+        sql.Id("SELECT 1 FROM maintenance_account WHERE code=$p0 AND transport='deleted'",code)==1;
     // Only exclusion checks equate the two spellings. Never use this to join customers.
     internal static string ExclusionKeys(string column)=>$"(ltrim({column},'+'),'+'||ltrim({column},'+'))";
     internal const string ExcludedCustomer="EXISTS(SELECT 1 FROM crm_excluded WHERE phone IN (ltrim(c.phone,'+'),'+'||ltrim(c.phone,'+')))";
@@ -151,7 +155,11 @@ public static partial class Maintenance
             throw new InvalidOperationException("账号用途不匹配、已停用、已撤权或未授权当前接收范围。");
     }
 
-    public static object Run(SqliteConnection db,string action,JsonElement args)
+    private sealed record DeletedAccount(string Code,long Generation,long PairingGeneration);
+
+    public static object Run(SqliteConnection db,string action,JsonElement args)=>Run(db,action,args,null);
+
+    internal static object Run(SqliteConnection db,string action,JsonElement args,Action<string>? disconnect)
     {
         var state = Sessions.GetValue(db,_=>new Session());
         var view = new ModuleDb(db);
@@ -173,7 +181,7 @@ public static partial class Maintenance
             case "maintenance.links": return Links(view,args);
             case "maintenance.logs":
                 using (var read=db.BeginTransaction(deferred:true)) return Logs(new ModuleDb(db,read),args);
-            case "maintenance.accounts": return Accounts(view);
+            case "maintenance.accounts": return Accounts(view,args.Flag("includeDeleted"));
             case "maintenance.excluded": return Excluded(view,args);
         }
         using var tx=db.BeginTransaction();
@@ -190,10 +198,32 @@ public static partial class Maintenance
             _ => throw new ArgumentException("不支持的数据维护操作。")
         };
         tx.Commit();
+        if (result is DeletedAccount deleted)
+        {
+            // A failed transaction must never disconnect a working account or erase
+            // its key. After commit the retired generation cannot receive or send.
+            bool pairingCleared=true;
+            try
+            {
+                disconnect?.Invoke(deleted.Code);
+                if (!Memory(db) && deleted.PairingGeneration>0)
+                {
+                    using var lease=DeviceImport.Claim(db.DataSource,"account/"+deleted.Code);
+                    DirectClient.Forget(db,deleted.Code,deleted.PairingGeneration);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
+            {
+                // Another process may still own the device. Its authorization is
+                // already invalid, but the operator needs to know cleanup failed.
+                pairingCleared=false;
+            }
+            return new {code=deleted.Code,generation=deleted.Generation,pairingCleared};
+        }
         return result;
     }
 
-    private static object Accounts(ModuleDb sql) => new
+    private static object Accounts(ModuleDb sql,bool includeDeleted) => new
     {
         rows=sql.Rows("""
             SELECT a.code,coalesce(m.role,iif(a.code='','monitor','assistant')),
@@ -204,11 +234,12 @@ public static partial class Maintenance
                 coalesce(substr(w.phone,-4),''),coalesce(w.stamp,'')
             FROM ws_account a LEFT JOIN maintenance_account m ON m.code=a.code
             LEFT JOIN wa_identity w ON w.account=m.code AND w.generation=m.generation
+            WHERE $p0 OR m.transport IS NOT 'deleted'
             ORDER BY a.code
             """,r=>new { code=r.GetString(0),role=r.GetString(1),enabled=r.GetBoolean(2),scope=r.GetString(3),
                 binding=r.GetString(4),generation=r.GetInt64(5),transport=r.GetString(6),revision=r.GetInt64(7),
                 stamp=r.GetString(8),threads=r.GetInt64(9),gap=r.GetInt64(10),nickname=r.GetString(11),
-                phoneTail=r.GetString(12),identifiedAt=r.GetString(13) })
+                phoneTail=r.GetString(12),identifiedAt=r.GetString(13),deleted=r.GetString(6)=="deleted" },includeDeleted)
     };
 
     private static object Account(ModuleDb sql,JsonElement args)
@@ -222,10 +253,17 @@ public static partial class Maintenance
             r=>new { role=r.GetString(0),enabled=r.GetBoolean(1),scope=r.GetString(2),binding=r.GetString(3),
                 generation=r.GetInt64(4),transport=r.GetString(5),revision=r.GetInt64(6),nickname=r.GetString(7) },code).SingleOrDefault();
         bool known=sql.Id("SELECT count(*) FROM ws_account WHERE code=$p0",code)!=0;
+        bool deleted=existing?.transport=="deleted";
+        if (deleted && operation=="bind" && code!="")
+            throw new InvalidOperationException("已删除的账号编号不能复用，请使用新编号。");
         if (existing != null ? existing.role!=role : known && role is "vip" or "support" or "third")
             throw new InvalidOperationException("已有账号不能更改用途，请使用新的账号编号。");
         var revision=existing?.revision??0;
-        if (revision!=args.Int("revision") || (!known && operation!="bind"))
+        // The fixed monitor seat can be registered again from a fresh form. Never
+        // reset its stored counters or allow a stale form to act on the new seat.
+        var expected=args.Int("revision",operation=="delete" || deleted ? -1 : 0);
+        if (deleted ? operation!="bind" || role!="monitor" || expected!=0
+                    : revision!=expected || !known && operation!="bind")
             throw new InvalidOperationException("账号已变化，请刷新后核对。");
         bool enabled=existing?.enabled??true;
         var binding=existing?.binding??(code==""?"监控号":code);
@@ -269,9 +307,29 @@ public static partial class Maintenance
                 if (existing?.binding.Length==0) throw new InvalidOperationException("该绑定已撤权。");
                 scope=args.Text("scope",10);verb="变更接收范围";break;
             case "revoke":
-                if (!args.Flag("confirm") || existing?.binding.Length==0) throw new InvalidOperationException("请确认撤销当前绑定。");
+            case "delete":
+                if (operation=="delete")
+                {
+                    if (!args.Flag("confirm") || !args.TryGetProperty("code",out var target) ||
+                        target.ValueKind!=JsonValueKind.String || target.GetString()!=code)
+                        throw new InvalidOperationException("请确认删除账号。");
+                    sql.Exec("""
+                        UPDATE ws_account SET gap_minutes=0,gap_start='',gap_end='' WHERE code=$p0;
+                        DELETE FROM as_auth WHERE account=$p0;
+                        DELETE FROM wa_fill_source WHERE pending IN (SELECT id FROM as_pending WHERE account=$p0);
+                        UPDATE seat_link SET edge='',full_at=0 WHERE account=$p0;
+                        """,code);
+                    transport="deleted";
+                    nickname="";
+                    verb="删除账号";
+                }
+                else
+                {
+                    if (!args.Flag("confirm") || existing?.binding.Length==0) throw new InvalidOperationException("请确认撤销当前绑定。");
+                    verb="撤销账号授权";
+                }
                 sql.Exec("DELETE FROM wa_identity WHERE account=$p0; DELETE FROM wa_sync WHERE account=$p0; DELETE FROM auto_feed WHERE account=$p0; DELETE FROM auto_file WHERE account=$p0",code);
-                scope="none";enabled=false;binding="";generation++;verb="撤销账号授权";break;
+                scope="none";enabled=false;binding="";generation++;break;
             default: throw new ArgumentException("无效的账号操作。");
         }
         if (scope is not ("all" or "none")) throw new ArgumentException("接收范围无效。");
@@ -289,6 +347,9 @@ public static partial class Maintenance
         if (!enabled || scope=="none" || operation=="bind" && known) StopReceiving(sql,code);
         else if (role=="assistant" && operation is "resume" or "scope") Assistant.Relink(sql,code);
         Log(sql,code,verb,$"{(code==""?"监控号":code)} · 第 {generation} 代 · {(enabled && scope=="all"?"接收开放":"停止接收")}");
+        // Revocation already advanced the counter. In that case only the preceding
+        // generation could have owned this binding's local sealed credentials.
+        if (operation=="delete") return new DeletedAccount(code,generation,generation-(existing?.binding==""?2:1));
         return new {code,generation};
     }
     private static void Log(ModuleDb sql,string code,string verb,string detail)
@@ -818,7 +879,7 @@ public static partial class Maintenance
     private static object Summary(ModuleDb sql) => new
     {
         customers=sql.Id("SELECT count(*) FROM ws_customer"),
-        accounts=sql.Id("SELECT count(*) FROM ws_account"),
+        accounts=sql.Id("SELECT count(*) FROM ws_account w LEFT JOIN maintenance_account m ON m.code=w.code WHERE m.transport IS NOT 'deleted'"),
         threads=sql.Id("SELECT count(*) FROM ws_thread"),
         messages=sql.Id("SELECT count(*) FROM ws_message"),
         rooms=sql.Id("SELECT count(*) FROM as_room"),

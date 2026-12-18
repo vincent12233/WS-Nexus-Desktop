@@ -23,7 +23,7 @@ internal sealed partial class DirectClient
     internal async Task<object> LookupContact(string phone,bool photo,bool thumbnail,CancellationToken token)
     {
         var connectionId=Connection;
-        if(role!="assistant" || !active || connectionId=="" || ArchiveWaiting || !Includes(phone) || photo&&!media)
+        if(role!="assistant" || !active || connectionId=="" || ContactsPaused || !Includes(phone) || photo&&!media)
             throw new InvalidOperationException("请重新核对设备连接、联系人和媒体授权。");
         var pending=new ContactRequest();
         if(thumbnail)Interlocked.Exchange(ref thumbnailRequest,pending);
@@ -34,7 +34,7 @@ internal sealed partial class DirectClient
             await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail},connectionId,token);
             var reply=await pending.Result.Task.WaitAsync(token);
             if(Connection!=connectionId || reply.Text("connectionId")!=connectionId || reply.Text("phone")!=phone ||
-                reply.Text("result")!="ok" || ArchiveWaiting)
+                reply.Text("result")!="ok" || ContactsPaused)
                 throw new InvalidOperationException("未能核实该联系人，请检查接收范围、归档状态及设备连接。");
             string name=reply.Text("name",256),pushname=reply.Text("pushname",256);
             string data=reply.Text("data",5_592_408);

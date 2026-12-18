@@ -228,7 +228,7 @@ public static partial class Automation
                     LEFT JOIN streams s ON s.account=w.code AND s.generation=coalesce(a.generation,0)
                     LEFT JOIN batches b ON b.account=w.code AND b.generation=coalesce(a.generation,0)
                     LEFT JOIN auto_batch bad ON bad.id=b.failure
-                WHERE a.code IS NULL OR a.role IN ('assistant','monitor') ORDER BY w.code
+                WHERE a.code IS NULL OR a.role IN ('assistant','monitor') AND a.transport<>'deleted' ORDER BY w.code
                 """,r=>new {
                     account=r.GetString(0),role=r.GetString(0)==""?"monitor":"assistant",
                     generation=r.GetInt64(1),revision=r.GetInt64(2),version=r.GetInt32(3),

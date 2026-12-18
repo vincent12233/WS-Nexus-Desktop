@@ -5,7 +5,7 @@ import { call } from './api.js'
 // Keep a device snapshot tied to the reviewed connection. VCF files can be
 // compared across assistants, but a connected account's records cannot.
 export function bookScope(row) {
-  if(row&&!row.peer&&!row.knownOnly&&!row.archiveWaiting&&['online','waiting','syncing'].includes(row.phase))
+  if(row&&!row.peer&&!row.knownOnly&&!row.archiveWaiting&&!row.archiveLimited&&['online','waiting','syncing'].includes(row.phase))
     return [row.account,row.ticket,row.approval,row.phone].join('/')
 }
 
@@ -70,6 +70,7 @@ export function DeviceBook({row,account,disabled,receive,warn}) {
     }
   }
 
+  if(row?.archiveLimited&&!row.peer&&!row.knownOnly)return <small>正在后台核对归档。完成后可同步通讯录，期间可继续接收普通私聊。</small>
   if(!scope)return <small>同步通讯录需先在账号管理为该助理开启全部私聊的在线连接，等待归档核对完成。</small>
   if(progress!==null)return <>
     <small role="status">正在读取助理 {account} 的通讯录{progress?' · '+progress+' 条':'…'}</small>

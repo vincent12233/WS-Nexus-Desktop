@@ -9,6 +9,35 @@ import {mediaInbox} from './media.mjs';
 
 const phone='+12025550112',peer=phone.slice(1)+'@s.whatsapp.net',lid='1122@lid';
 const other='12025550113@s.whatsapp.net',group='12345@g.us';
+test('a private grant covers unclassified messages without confirming archive state or bypassing boundaries',()=>{
+    let approved=true;
+    const gate=archiveGate([[peer,100],[other,-1]],undefined,undefined,true,
+        number=>approved && (number===peer || number===other));
+    assert.equal(gate.ready,false);
+    assert.equal(gate.permits(group),false);
+    assert.equal(gate.permits('12025550114@s.whatsapp.net'),false);
+    assert.equal(gate.permits(other),false);
+    assert.equal(gate.archived(other),false);
+    assert.equal(gate.permits(lid),false);
+    assert.equal(gate.permits(lid,peer,100),false);
+    assert.equal(gate.permits(lid,peer,101),true);
+    assert.equal(gate.permits(peer,other,101),false);
+    approved=false;
+    assert.equal(gate.permits(peer,lid,101),false);
+    gate.snapshot([other]);
+    assert.equal(gate.archived(other),true);
+    assert.equal(gate.permits(peer,lid,101),true);
+});
+
+test('unclassified private messages cannot use conflicting aliases or unresolved saved aliases',()=>{
+    const gate=archiveGate([[lid,-1]],undefined,undefined,true,()=>true);
+    assert.equal(gate.permits(peer),false);
+    assert.equal(gate.permits(peer,lid),false);
+    assert.equal(gate.permits(peer,'1123@lid'),false);
+    assert.equal(gate.permits(peer),false);
+    assert.equal(gate.permits(other,'1123@lid'),false);
+});
+
 test('snapshot, live precedence, LID mapping, reconnect cutoff and account isolation',()=>{
     let rows=[];
     const gate=archiveGate([],value=>rows=value,()=>100);

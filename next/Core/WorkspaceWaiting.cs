@@ -38,7 +38,7 @@ public static partial class Workspace
     sealed record DraftFile(string filename,string token);
     sealed record WaitingState(long Generation,string Draft,DraftFile? DraftFile,string? DeliveryWarning,bool CanSend);
 
-    internal static object WaitingComposer(ModuleDb sql,string account,string phone)
+    internal static object WaitingComposer(ModuleDb sql,string account,string phone,bool deleted=false)
     {
         var generation=Maintenance.Generation(sql,account);
         var draft=sql.Rows("""
@@ -51,7 +51,7 @@ public static partial class Workspace
             """,account,phone,generation) as string;
         return new WaitingState(generation,draft.text??"",draft.file,
             warning==null?null:warning+" 的发送结果未确认。请先在手机核对，原内容已禁止重发。",
-            Assistant.UnmatchedNumber(sql,phone));
+            !deleted && Assistant.UnmatchedNumber(sql,phone));
     }
 
     // Reading is local. A delayed UI request cannot mark a newer arrival as seen.

@@ -45,6 +45,8 @@ internal sealed partial class DirectClient
         if(item.Grant=="")
         {
             if(role!="assistant" || data.Text("phone")!=item.Target || data.Text("jid")!="")return;
+            // A later snapshot must not retroactively authorize an already received page.
+            if(data.Flag("archived") && !ArchiveVerified){item.Reply.TrySetResult(default);return;}
         }
         else if(data.Text("jid")!=item.Target || data.Text("phone")!="" ||
                 !Selected(item.Connection,item.Target,item.Grant))return;

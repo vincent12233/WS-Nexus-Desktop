@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 const socketModule=`
 import {EventEmitter} from 'node:events';
 import {createHash} from 'node:crypto';
-export const proto={HistorySync:{HistorySyncType:{ON_DEMAND:6,RECENT:3}},Message:{PeerDataOperationRequestType:{FULL_HISTORY_SYNC_ON_DEMAND:9}}},DEFAULT_CONNECTION_CONFIG={},Browsers={windows:()=>[]};
+export const proto={HistorySync:{HistorySyncType:{INITIAL_BOOTSTRAP:0,FULL:2,RECENT:3,ON_DEMAND:6}},Message:{PeerDataOperationRequestType:{FULL_HISTORY_SYNC_ON_DEMAND:6}}},DEFAULT_CONNECTION_CONFIG={},Browsers={windows:()=>[]};
 export const DisconnectReason={loggedOut:401,connectionReplaced:440,restartRequired:515};
 export async function* downloadContentFromMessage(msg){
     if(!msg.sample)throw Error('unexpected download');
@@ -123,6 +123,7 @@ export default function makeSocket(config){
         }
         if(event==='delay-roster'){delayRoster=true;mark('delayed');return;}
         if(event==='proceed')return release();
+        if(event==='fail-archive')return release(false);
         if(event==='archive'){
             ev.emit('chats.update',[{id:jid,archived:true}]);
             mark('archived');
@@ -186,7 +187,13 @@ export default function makeSocket(config){
         if(keys[0].id==='reject')throw Error('read failed');
         if(keys[0].id==='delayed')await new Promise(r=>{release=r});
     },
-    async sendPeerDataOperationMessage(){mark('sync-attempt');return 'session'+(++attempt);},
+    async sendPeerDataOperationMessage({peerDataOperationRequestType,fullHistorySyncOnDemandRequest}){
+        const metadata=fullHistorySyncOnDemandRequest?.requestMetadata;
+        if(peerDataOperationRequestType!==6 || !metadata?.requestId ||
+            !config.shouldSyncHistoryMessage({syncType:6,fullHistorySyncOnDemandRequestMetadata:metadata}))
+            mark('invalid-sync-attempt');
+        mark('sync-attempt');return 'session'+(++attempt);
+    },
     async fetchMessageHistory(count,key,time){
         const session='reply-'+key.id;
         const msg=(remoteJid,id,body,at=1729999999)=>({
@@ -207,9 +214,10 @@ export default function makeSocket(config){
         return session;
     },async query(node){
         if(node.attrs.xmlns==='w:sync:app:state'){
+            if(node.attrs.to!=='@s.whatsapp.net')mark('incorrect-archive-jid');
             mark('archive-query');
             if(process.env.MOCK_PREVIEW==='key' && !config.auth.creds.myAppStateKeyId)return {attrs:{type:'error'}};
-            await new Promise(r=>{release=r});
+            if(await new Promise(r=>{release=r})===false)throw Error('archive snapshot unavailable');
             return {attrs:{type:'result'},content:[{tag:'sync',content:[{tag:'collection',attrs:{name:'regular_low',version:'0'}}]}]};
         }
         if(node.attrs.to==='@g.us'){
@@ -286,7 +294,7 @@ const mocks={
 const hook="import {registerHooks} from 'node:module';const mocks="+JSON.stringify(mocks)+
     ";registerHooks({resolve(id,ctx,next){return Object.hasOwn(mocks,id)?{url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}:next(id,ctx)}})";
 const jid='123456789@g.us',token='a'.repeat(32);
-async function run(t,groupChat,monitorActions=false,preview=false){
+async function run(t,groupChat,monitorActions=false,{preview=false,archive='ready'}={}){
     const processArgs=['--import','data:text/javascript,'+encodeURIComponent(hook),fileURLToPath(new URL('./login.mjs',import.meta.url))];
     const child=spawn(process.execPath,processArgs,{stdio:['pipe','pipe','ignore','ipc'],
         env:{...process.env,MOCK_PREVIEW:preview||''}});
@@ -295,7 +303,7 @@ async function run(t,groupChat,monitorActions=false,preview=false){
     let connectionId,sequence=0;
     const packets=[],calls=[];
     const write=fields=>child.stdin.write(JSON.stringify({connectionId,...fields})+'\n');
-    async function until(state){
+    async function until(state,...alternatives){
         for(;;){
             const {value:line,done}=await lines.next();
             assert(!done,'exited waiting for '+state);
@@ -309,7 +317,7 @@ async function run(t,groupChat,monitorActions=false,preview=false){
             if(connectionId)assert.equal(item.connectionId,connectionId);
             if(item.state==='session-error' && state!==item.state)assert.fail('unexpected session error');
             packets.push(item);
-            if(item.state===state)return item;
+            if(item.state===state || alternatives.includes(item.state))return item;
         }
     }
     async function directory(){
@@ -327,8 +335,12 @@ async function run(t,groupChat,monitorActions=false,preview=false){
     const identity=await until('online');
     if(privateMode){
         await until('archive-query');
+        assert.ok(!calls.includes('incorrect-archive-jid'),'archive snapshot must use the Baileys server JID');
         if(preview==='key')await until('archive-wait');
-        else{
+        else if(archive==='failed'){
+            child.send('fail-archive');
+            await until('archive-wait');
+        }else if(archive==='ready'){
             child.send('proceed');
             await until('archive-ready');
         }
@@ -648,6 +660,144 @@ const allPrivate={action:'sync-settings',directory:true,discover:true,automatic:
 const readBook={action:'desktop-book',request,offset:0};
 const archiveRows=packets=>packets.flatMap(p=>p.state==='private-text'?[p]:p.texts??[]);
 
+const directPeer='12025550101@s.whatsapp.net';
+const privateRow=(id,remoteJid=directPeer,remoteJidAlt)=>({
+    key:{remoteJid,remoteJidAlt,id,fromMe:false},messageTimestamp:1730000000,message:{conversation:id}
+});
+
+test('a pending archive snapshot does not block an approved all-private history request or live messages',{timeout:5000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private',false,{archive:'pending'});
+    const send=async event=>{simulate(event);await until('flushed');};
+    write({...allPrivate,initialSync:true,includeArchived:true});
+    await until('sync-attempt');
+    await send({upsert:[privateRow('live'),privateRow('group',jid),privateRow('self','12025550199@s.whatsapp.net')]});
+    simulate('archive-private');await until('archive-private');
+    const unclassified='12025550103@s.whatsapp.net';
+    await send({syncType:6,peerDataRequestSessionId:'session1',progress:100,
+        chats:[{id:unclassified,name:'private contact name'}],messages:[
+            privateRow('history',unclassified),privateRow('blocked-until-verified'),
+            privateRow('history-group',jid),privateRow('history-self','39@lid')
+        ]});
+    assert.ok(packets.some(p=>p.state==='archive-limited'));
+    assert.ok(!packets.some(p=>p.state==='archive-ready'));
+    write(readBook);assert.equal((await until('desktop-book')).result,'unavailable');
+    const contact={action:'desktop-contact',request,phone:'+12025550103',photo:false};
+    write(contact);
+    const hidden=await until('desktop-contact');
+    assert.equal(hidden.result,'unavailable');
+    assert.ok(!hidden.data && !hidden.name && !hidden.pushname);
+    assert.ok(!JSON.stringify(packets).includes('private contact name'));
+    assert.deepEqual(archiveRows(packets).map(p=>[p.key,!!p.notify]),[['live',true],['history',false]]);
+    assert.ok(!archiveRows(packets).some(p=>p.archived));
+    assert.deepEqual(packets.filter(p=>p.state==='private-sync').map(p=>p.result),['requested','received']);
+    // Complete the snapshot after the short duplicate-request guard has expired.
+    simulate('advance-clock');await until('advanced');
+    simulate('proceed');await until('archive-ready');
+    write(contact);assert.equal((await until('desktop-contact')).result,'ok');
+    await send({upsert:[privateRow('after')]});
+    const last=archiveRows(packets).at(-1);
+    assert.equal(last.key,'after');
+    assert.equal(last.archived,true);
+    assert.ok(!calls.includes('invalid-sync-attempt'));
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
+});
+
+test('failed archive lookup permits only approved CRM peers, receipts and replies on the current socket',{timeout:5000},async t=>{
+    const {until,write,simulate,packets,calls,identity}=await run(t,'private',false,{archive:'failed'});
+    const phone='+12025550101',other='12025550102@s.whatsapp.net';
+    const scope={action:'sync-settings',known:[phone],followCustomers:true,includeArchived:true};
+    const send=async event=>{simulate(event);await until('flushed');};
+    const ack=(id,remoteJid)=>({key:{remoteJid,id,fromMe:true},update:{status:4}});
+    const reply={action:'send',phone,id:'B'.repeat(32),text:'reply'};
+    write(scope);await until('archive-limited');
+    await send({upsert:[privateRow('live'),privateRow('mapped','33:2@lid'),
+        privateRow('conflict','34@lid',directPeer),privateRow('bad-peer',directPeer,other),
+        privateRow('group',jid),privateRow('own','12025550199@s.whatsapp.net')],
+        ack:[ack('ok',directPeer),ack('mapped-ack','33@lid')]});
+    assert.deepEqual(archiveRows(packets).map(p=>[p.key,p.phone]),[['live',phone],['mapped',phone]]);
+    assert.deepEqual(packets.filter(p=>p.state==='desktop-ack').map(p=>p.id),['ok','mapped-ack']);
+    write({action:'add',phone});
+    write(reply);
+    assert.equal((await until('private-sent')).id,reply.id);
+    assert.ok(archiveRows(packets).some(p=>p.key===reply.id && p.outgoing && p.phone===phone));
+    assert.ok(!packets.some(p=>p.archived));
+    await send({upsert:[privateRow('outside',other)],ack:[ack('outside-ack',other)]});
+    const check=packets.filter(p=>p.state==='customer-refresh').at(-1);
+    assert.ok(check);
+    write({action:'customer-checked',request:check.request});
+    write({...scope,known:[]});write(readBook);await until('desktop-book');
+    await send({upsert:[privateRow('excluded')]});
+    write({...reply,id:'C'.repeat(32)});
+    assert.equal((await until('private-command-error')).dispatched,false);
+    assert.equal(calls.filter(x=>x==='send').length,1);
+    assert.ok(!JSON.stringify(packets).includes('outside') && !JSON.stringify(packets).includes('excluded'));
+    assert.ok(!calls.includes('requested') && !calls.includes('sync-attempt'));
+
+    simulate('reconnect');await until('online');await until('archive-query');
+    const start=packets.length;
+    write({...scope,connectionId:identity.connectionId});write(readBook);await until('desktop-book');
+    assert.ok(!packets.slice(start).some(p=>p.state==='archive-limited'));
+    write({...scope,known:['+12025550102']});await until('archive-limited');
+    await send({upsert:[privateRow('renewed',other),privateRow('expired-grant')]});
+    assert.deepEqual(archiveRows(packets.slice(start)).map(p=>p.key),['renewed']);
+    simulate('change');await until('session-error');
+    assert.ok(!calls.includes('sync-attempt'));
+});
+
+test('a failed snapshot still blocks unclassified private data without archive consent',{timeout:5000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private',false,{archive:'failed'});
+    write({...allPrivate,initialSync:true,includeArchived:false});
+    write(readBook);await until('desktop-book');
+    simulate({upsert:[privateRow('unknown')],from:directPeer,receipt:'hidden'});await until('flushed');
+    assert.deepEqual(archiveRows(packets),[]);
+    assert.ok(!packets.some(p=>['archive-ready','archive-limited','desktop-ack'].includes(p.state)));
+    assert.ok(!calls.includes('sync-attempt'));
+});
+
+test('withdrawing archive consent on a CRM refresh stops unclassified messages until verification',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{archive:'failed'});
+    const scope={action:'sync-settings',known:['+12025550101'],followCustomers:true};
+    write({...scope,includeArchived:true});await until('archive-limited');
+    simulate({upsert:[privateRow('allowed')]});await until('flushed');
+    write({...scope,includeArchived:false});write(readBook);await until('desktop-book');
+    simulate({upsert:[privateRow('after-withdrawal')]});await until('flushed');
+    assert.deepEqual(archiveRows(packets).map(p=>p.key),['allowed']);
+    assert.equal(packets.filter(p=>p.state.startsWith('archive-')).at(-1).state,'archive-wait');
+});
+
+test('a late archive failure does not interrupt or broaden a single-number grant',{timeout:5000},async t=>{
+    const {until,write,simulate,packets,calls}=await run(t,'private',false,{archive:'pending'});
+    write({action:'add',phone:'+12025550101',includeArchived:true});
+    await until('archive-limited');
+    simulate('fail-archive');
+    simulate({upsert:[privateRow('peer'),privateRow('outside','12025550102@s.whatsapp.net')]});
+    await until('flushed');
+    assert.deepEqual(archiveRows(packets).map(p=>p.key),['peer']);
+    assert.ok(!packets.some(p=>p.state==='archive-wait' || p.state==='archive-ready'));
+    assert.ok(!calls.includes('sync-attempt'));
+});
+
+for(const includeArchived of [true,false])test('a restored conversation can send after renewed approval with '+
+    (includeArchived?'a pending archive lookup':'a verified non-archived peer'),{timeout:5000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private');
+    const phone='+12025550101',grant={action:'add',phone,includeArchived};
+    write(grant);write(readBook);await until('desktop-book');
+    simulate('reconnect');await until('online');await until('archive-query');
+    const start=packets.length;
+    if(!includeArchived){simulate('proceed');await until('archive-ready');}
+    write(readBook);await until('desktop-book');
+    assert.ok(!packets.slice(start).some(p=>p.state==='private-history'));
+    write(grant);
+    if(includeArchived)await until('archive-limited');
+    const id='E'.repeat(32);
+    write({action:'send',phone,id,text:'after reconnect'});
+    const response=await until('private-sent','private-command-error');
+    assert.equal(response.state,'private-sent');
+    assert.equal(response.id,id);
+    assert.equal(calls.filter(x=>x==='send').length,1);
+    assert.ok(!calls.includes('sync-attempt'));
+});
+
 test('phone echoes use the recipient for live, reconnect and history messages',{timeout:10000},async t=>{
     const {until,write,simulate,packets}=await run(t,'private');
     const phone='+12025550101',peer='12025550101@s.whatsapp.net',other='12025550102@s.whatsapp.net';
@@ -730,7 +880,7 @@ test('a first customer message checks a stale list without blocking known peers 
 });
 
 for(const scope of ['known','single','all'])test('first private login holds the offline preview until '+scope+' approval',{timeout:5000},async t=>{
-    const {until,write,simulate,calls,packets,identity}=await run(t,'private',false,true);
+    const {until,write,simulate,calls,packets,identity}=await run(t,'private',false,{preview:true});
     const phone='+12025550101',peer=phone.slice(1)+'@s.whatsapp.net';
     assert.ok(!calls.includes('offline-request'));
     // A socket replacement before approval invalidates the preview and the original UI grant.
@@ -749,7 +899,7 @@ for(const scope of ['known','single','all'])test('first private login holds the 
 });
 
 test('first private login checks the archive again when the phone sends its app-state key',{timeout:5000},async t=>{
-    const {until,write,simulate,calls,packets}=await run(t,'private',false,'key');
+    const {until,write,simulate,calls,packets}=await run(t,'private',false,{preview:'key'});
     write({...allPrivate,initialSync:true});
     await until('drained');
     assert.equal(calls.filter(x=>x==='archive-query').length,2);

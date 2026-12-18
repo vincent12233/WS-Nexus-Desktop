@@ -24,7 +24,7 @@ internal sealed partial class DirectClient
     {
         string request=Guid.NewGuid().ToString("N"),connectionId=Connection;
         int approval=ApprovalVersion;
-        bool Ready()=>active && AllPrivate && !ArchiveWaiting && connectionId!="" &&
+        bool Ready()=>active && AllPrivate && !ContactsPaused && connectionId!="" &&
             Connection==connectionId && ApprovalVersion==approval;
         var rows=new List<BookContact>();
         int offset=0;

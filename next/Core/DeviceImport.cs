@@ -87,6 +87,13 @@ internal sealed partial class DeviceImport(object serial)
         errors.Clear();
     }
 
+    internal void StopAccount(SqliteConnection db,string account)
+    {
+        errors.Remove(account);
+        foreach(var job in jobs.Values.Where(j=>j.Account==account).ToArray())Remove(db,job);
+        revision++;
+    }
+
     // One short step per account. An unreachable service never blocks the pipe
     // or delays the other accounts, and cannot cause an automatic second POST.
     public bool Pump(SqliteConnection db)

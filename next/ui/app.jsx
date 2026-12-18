@@ -12,6 +12,7 @@ import { Entry, Brand } from './entry.jsx'
 import { CustomerForm } from './directory.jsx'
 import { Overview, Recent } from './overview.jsx'
 import { Chat } from './chat.jsx'
+import { archiveNotice } from './device.jsx'
 import { Registry } from './registry.jsx'
 import { Kbd, Badge } from './ui.jsx'
 import { Modal, moveFocus } from './modules.jsx'
@@ -70,12 +71,14 @@ class ModuleBoundary extends Component {
 
 function Account({accounts, account, contacts, openChat, go, connections}) {
   const connection=connections.rows.find(r=>(r.account?'助理 '+r.account:'监控号')===account)
+  const notice=connection&&archiveNotice(connection)
   const state = accounts.find(a=>a.name===account)
   const thread = contacts.find(c=>'助理 '+c.account===account)
   if (!state) return <p>未找到对应的账号。</p>
   return <>
     <h3>{account} · {connection?(connection.phase==='reconnecting'?'正在重连':connection.archiveWaiting?'正在核对归档':'后台接收中'):state.online?'示例在线':'未连接'}</h3>
-    <p>{connection?(connection.archiveWaiting?'收发已暂停，核对完成后自动恢复。':connection.send?'可逐条确认发送。':'本次仅接收。'):state.online?'演示连接，未登录真实账号。':'请在账号管理开启在线连接。'}</p>
+    {notice&&<p>{notice}</p>}
+    {!connection?.archiveWaiting&&<p>{connection?(connection.send?'可逐条确认发送。':'本次仅接收。'):state.online?'演示连接，未登录真实账号。':'请在账号管理开启在线连接。'}</p>}
     {state.gapMinutes>0 && <div class="issue">
       <strong>{state.gapStart} – {state.gapEnd}　有 {state.gapMinutes} 分钟记录待补回</strong>
       <p>中断期间的消息尚未取回，无法判断是否有新消息。</p>

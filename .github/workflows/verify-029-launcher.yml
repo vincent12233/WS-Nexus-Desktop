@@ -75,9 +75,9 @@ jobs:
             $stage = 'Microsoft signature'
             & $sign verify /pa $sign
             $stage = 'sign synthetic fixture'
-            $test = "$env:QA/test.exe"
-            Set-Content "$env:QA/test.cs" -Value 'class Fixture { static void Main() {} }'
-            & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo "/out:$test" "$env:QA/test.cs"
+            $test = Join-Path $env:QA 'fixture.dll'
+            Add-Type -TypeDefinition 'public static class Fixture { public static int Value() { return 1; } }' -OutputAssembly $test
+            if (Test-MicrosoftSignTool $test) { throw 'Unexpected trust in unsigned file' }
             $example = New-SelfSignedCertificate -Subject 'CN=Disposable QA Fixture' -Type CodeSigningCert -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddHours(1)
             & $sign sign /fd SHA256 /sha1 $example.Thumbprint $test
             $signed = Get-AuthenticodeSignature $test

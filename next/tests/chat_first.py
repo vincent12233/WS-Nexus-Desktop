@@ -22,6 +22,7 @@ def check(context, home):
         page.locator("nav [data-page=chat]").click()
         expect(page.locator(".empty-chat")).to_be_visible()
         chat = page.locator(".chat-private")
+        expect(chat.get_by_label("搜索会话")).to_be_visible()
         rows = chat.locator(".person")
         messages = chat.locator(".messages")
         draft = chat.get_by_label("回复草稿", exact=True)

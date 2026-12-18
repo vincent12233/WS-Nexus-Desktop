@@ -60,7 +60,7 @@ public static partial class Workspace
             ON CONFLICT(pending) {advance};
             """,account,phone,external,ack);
         if(ack>0 && DirectClient.ReferenceKey(external,phone,true) is { } key && Guid.TryParseExact(key,"N",out _))
-            changed+=ConfirmEcho(sql,account,phone,external,key);
+            changed+=ConfirmEcho(sql,account,phone,external,key)+ConfirmWaitingEcho(sql,account,phone,external,key);
         return changed;
     }
 
@@ -135,7 +135,8 @@ public static partial class Workspace
         string Filename,byte[]? Bytes,string Operation,string Name,int CustomerId,string Draft,string FileToken,
         Quote? ReplyTo,string? UnconfirmedAt=null)
     {
-        internal bool MatchesRecipient(ModuleDb sql)=>sql.Id("""
+        internal bool MatchesRecipient(ModuleDb sql)=>ThreadId==0?
+            WaitingRecipient(sql,Account,Phone,Generation,Bytes!=null):sql.Id("""
             SELECT 1 FROM ws_thread t JOIN ws_customer c ON t.customer=c.id
             JOIN maintenance_account m ON m.code=t.account AND m.generation=$p4
             JOIN as_auth a ON a.account=m.code AND a.archive=1 AND ($p5=0 OR a.media=1)
@@ -157,14 +158,18 @@ public static partial class Workspace
                      args.Text("operation",32)!=approval.Operation))
             throw new InvalidOperationException("发送确认已失效，请重新核对。");
         using var tx=db.BeginTransaction(deferred:!begin);
-        var work=new Session(db,tx);
-        var item=work.CheckSend(args,begin?approval!.Operation:Guid.NewGuid().ToString("N"));
-        var digest=Digest(item.Text,item.Bytes);
         var sql=new ModuleDb(db,tx);
-        var prior=sql.Rows("""
+        var operation=begin?approval!.Operation:Guid.NewGuid().ToString("N");
+        bool waiting=args.Flag("waiting");
+        var item=waiting?CheckWaiting(sql,args,operation):new Session(db,tx).CheckSend(args,operation);
+        var digest=Digest(item.Text,item.Bytes);
+        var prior=sql.Rows(waiting?"""
+            SELECT operation,0,stamp FROM wa_waiting_delivery
+            WHERE account=$p0 AND peer=$p1 AND digest=$p2 AND phase IN ('sending','unknown') AND generation=$p3
+            """:"""
             SELECT operation,thread,stamp FROM wa_delivery
             WHERE account=$p0 AND peer=$p1 AND digest=$p2 AND phase IN ('sending','unknown')
-            """,r=>new {key=r.GetString(0),thread=r.GetInt32(1),stamp=r.GetString(2)},item.Account,item.Phone,digest).SingleOrDefault();
+            """,r=>new {key=r.GetString(0),thread=r.GetInt32(1),stamp=r.GetString(2)},item.Account,item.Phone,digest,item.Generation).SingleOrDefault();
         if(prior!=null)
         {
             if(prior.thread!=item.ThreadId || !(begin?resolve:args.Flag("allowReview")))
@@ -175,7 +180,7 @@ public static partial class Workspace
             throw new InvalidOperationException("附件说明最多 1024 个字符，请缩短草稿后重新核对。");
         var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
             item.ThreadId,item.CustomerId,item.Name,item.Account,item.Generation,item.Phone,item.Draft,item.FileToken,item.Filename,
-            version=Number(args,"version"),last=Number(args,"lastId"),item.ReplyTo,digest,prior=prior?.key
+            version=Number(args,"version"),last=Number(args,waiting?"latestPendingId":"lastId"),item.ReplyTo,digest,prior=prior?.key
         })));
         if(begin)
         {
@@ -185,11 +190,22 @@ public static partial class Workspace
                 string verified=args.Text("verified",10);
                 if(prior==null || verified is not ("sent" or "failed"))
                     throw new InvalidOperationException("请先在手机核对上次发送结果。");
-                sql.Exec("UPDATE wa_delivery SET phase=$p1,digest=NULL WHERE operation=$p0",prior.key,
-                    verified=="sent"?"checked_sent":"checked_failed");
-                if(verified=="sent")ClearDraft(sql,item.ThreadId,item.Draft,item.FileToken);
-                sql.Log("人工核对在线回复",verified=="sent"?"手机显示已发出，非平台回执":"手机确认未发出，保留草稿",item.ThreadId);
+                if(waiting)
+                {
+                    sql.Exec("DELETE FROM wa_waiting_delivery WHERE operation=$p0",prior.key);
+                    if(verified=="sent")ClearWaitingDraft(sql,item.Account,item.Phone,item.Generation,item.Draft,item.FileToken);
+                }
+                else
+                {
+                    sql.Exec("UPDATE wa_delivery SET phase=$p1,digest=NULL WHERE operation=$p0",prior.key,
+                        verified=="sent"?"checked_sent":"checked_failed");
+                    if(verified=="sent")ClearDraft(sql,item.ThreadId,item.Draft,item.FileToken);
+                }
+                sql.Log("人工核对在线回复",verified=="sent"?"手机显示已发出，非平台回执":"手机确认未发出，保留草稿",waiting?null:item.ThreadId);
             }
+            else if(waiting)sql.Exec("""
+                INSERT INTO wa_waiting_delivery(operation,account,peer,generation,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')
+                """,item.Operation,item.Account,item.Phone,item.Generation,digest);
             else sql.Exec("""
                 INSERT INTO wa_delivery(operation,thread,account,peer,digest,phase) VALUES($p0,$p1,$p2,$p3,$p4,'sending')
                 """,item.Operation,item.ThreadId,item.Account,item.Phone,digest);
@@ -244,7 +260,8 @@ public static partial class Workspace
                 WHERE x.type='integer' AND m.thread=$p0 AND EXISTS(SELECT 1 FROM wa_reaction WHERE pending=p.id)
                 """,r=>new {id=r.GetInt32(0),myReaction=r.GetString(1),peerReaction=r.GetString(2)},
                 threadId,scoped?ids.GetRawText():"[]");
-            return new {latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,
+            int facts=Int("SELECT count(*) FROM as_fact f JOIN ws_message m ON m.id=f.message WHERE f.result IS NULL AND m.thread=$p0",threadId);
+            return new {facts,latestInsert=LatestInsert(threadId),deliveryWarning,pendingReply,changes,reactions,
                 receipts=rows.ToDictionary(x=>x.id,x=>x.label)};
         }
 
@@ -315,14 +332,26 @@ public static partial class Workspace
     }
 
     internal static void FinishSend(SqliteConnection db,Outbound item,string outcome,string external="",long at=0,int? ack=null,
-        string? submission=null,Action<ModuleDb,string>? onSaved=null)
+        string? submission=null,Action<ModuleDb,string>? onSaved=null,long? fillGeneration=null,bool fillWhenLinked=false)
     {
         if(outcome is not ("sent" or "failed" or "unknown"))throw new ArgumentException("发送结果无效。");
         using var tx=db.BeginTransaction();
         var sql=new ModuleDb(db,tx);
+        if(item.ThreadId==0)
+        {
+            // A roster commit can transfer this operation while the platform is replying.
+            var linked=sql.Rows("""
+                SELECT d.thread,t.customer FROM wa_delivery d JOIN ws_thread t ON t.id=d.thread AND t.account=d.account
+                WHERE d.operation=$p0 AND d.account=$p1 AND d.peer=$p2 AND d.phase='sending'
+                """,r=>new {thread=r.GetInt32(0),customer=r.GetInt32(1)},item.Operation,item.Account,item.Phone).SingleOrDefault();
+            if(linked!=null)item=item with {ThreadId=linked.thread,CustomerId=linked.customer};
+        }
+        bool waiting=item.ThreadId==0;
         var operation=outcome=="unknown" && submission!=null
             ?$"device:{item.Generation}:{item.CustomerId}:{submission}:{item.FileToken}" : item.Operation;
-        if(sql.Exec("""
+        if(sql.Exec(waiting?"""
+            UPDATE wa_waiting_delivery SET phase=$p1,operation=$p3 WHERE operation=$p0 AND phase='sending'
+            """:"""
             UPDATE wa_delivery SET phase=$p1,operation=$p3 WHERE operation=$p0 AND phase='sending' AND thread=$p2
             """,item.Operation,outcome,item.ThreadId,operation)!=1)throw Changed();
         if(outcome=="sent")
@@ -333,27 +362,34 @@ public static partial class Workspace
             var stamp=(at==0?DateTime.Now:DateTimeOffset.FromUnixTimeSeconds(at).LocalDateTime)
                 .ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture);
             // An inbound poll can win the race. Adopt that same message and its most recent receipt.
-            Assistant.Receive(sql,item.Account,item.Phone,external,stamp,true,item.Text==""?"[附件]":item.Text);
-            var message=sql.Id("""
+            Assistant.Receive(sql,item.Account,item.Phone,external,stamp,true,item.Text==""?"[附件]":item.Text,
+                fillGeneration:item.Bytes==null?fillGeneration:null,fillWhenLinked:fillWhenLinked);
+            var message=sql.Id(waiting?"""
+                SELECT id FROM as_pending WHERE account=$p0 AND phone=$p1 AND external=$p2 AND message IS NULL AND outgoing=1
+                """:"""
                 SELECT p.message FROM as_pending p JOIN ws_message m ON m.id=p.message
                 WHERE p.account=$p0 AND p.phone=$p1 AND p.external=$p2 AND m.thread=$p3 AND m.outgoing=1
                     AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
                 """,item.Account,item.Phone,external,item.ThreadId);
             if(message==0)throw Changed();
-            Adopt(sql,item.Operation,message);
+            if(!waiting)Adopt(sql,item.Operation,message);
             UpdateAck(sql,item.Account,item.Phone,external,ack);
             if(item.Bytes!=null)
-                sql.Exec("""
+                sql.Exec(waiting?"""
+                    INSERT OR IGNORE INTO wa_waiting_media(pending,filename,attachment) VALUES($p0,$p1,$p2)
+                    """:"""
                     INSERT INTO as_meta(message,filename,attachment) VALUES($p0,$p1,$p2)
                     ON CONFLICT(message) DO UPDATE SET filename=excluded.filename,attachment=excluded.attachment
                     WHERE as_meta.attachment IS NULL
                     """,message,item.Filename,item.Bytes);
             onSaved?.Invoke(sql,external);
-            ClearDraft(sql,item.ThreadId,item.Draft,item.FileToken);
+            if(waiting)ClearWaitingDraft(sql,item.Account,item.Phone,item.Generation,item.Draft,item.FileToken);
+            else ClearDraft(sql,item.ThreadId,item.Draft,item.FileToken);
         }
+        if(waiting && outcome!="unknown")sql.Exec("DELETE FROM wa_waiting_delivery WHERE operation=$p0",item.Operation);
         sql.Log("单条在线回复",outcome switch {
             "sent"=>"已提交，送达及阅读以平台回执为准", "failed"=>"未发出，保留草稿", _=>"结果未确认，已阻止重复发送"
-        },item.ThreadId);
+        },waiting?null:item.ThreadId);
         tx.Commit();
     }
 }

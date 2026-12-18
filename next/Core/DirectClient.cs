@@ -162,7 +162,7 @@ internal sealed partial class DirectClient : IDisposable
     internal string HistorySync=>Volatile.Read(ref historySync);
     internal bool CanRetryArchive=>AllPrivate && active && Status=="WORKING" &&
         !archiveWaiting && verifiedArchive==Connection &&
-        HistorySync is "expired" or "declined" or "phone-offline" or "error" or "timeout" or "empty" or "busy";
+        HistorySync is "directory-error" or "recent" or "expired" or "declined" or "phone-offline" or "error" or "timeout" or "empty" or "busy";
 
     internal void RetryArchive(int approval)
     {
@@ -190,7 +190,7 @@ internal sealed partial class DirectClient : IDisposable
         this.media=media;
         this.includeArchived=includeArchived;
         active=true;
-        if(role=="assistant")_=Configure();
+        if(role=="assistant")_=Configure(initialSync:true);
     }
 
     async Task Write(object command,string connection,CancellationToken token,CancellationToken? writing=null)
@@ -206,7 +206,7 @@ internal sealed partial class DirectClient : IDisposable
         finally { writer.Release(); }
     }
 
-    internal async Task Configure(IReadOnlySet<string>? update=null,string? request=null)
+    internal async Task Configure(IReadOnlySet<string>? update=null,string? request=null,bool initialSync=false)
     {
         if(update!=null)known=update;
         if(Status!="WORKING")return;
@@ -221,7 +221,7 @@ internal sealed partial class DirectClient : IDisposable
             if(update==null)await Write(new {action="media-setting",enabled=media},id,stop.Token);
             if(known!=null)await Write(new {action="sync-settings",directory=false,discover=false,automatic=false,
                 connectionId=id,includeArchived,known,followCustomers,request},id,stop.Token);
-            else if(scope=="")await Write(new {action="sync-settings",directory=true,discover=true,automatic=true,
+            else if(scope=="")await Write(new {action="sync-settings",directory=true,discover=true,automatic=true,initialSync,
                 connectionId=id,includeArchived,historyMedia=media},id,stop.Token);
             else await Write(new {action="add",phone=scope,connectionId=id,includeArchived},id,stop.Token);
         }
@@ -304,7 +304,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="private-sync" && AllPrivate && packetConnection==Connection)
                 {
                     var result=data.Text("result",32);
-                    if(result is "requested" or "accepted" or "received" or "expired" or "declined" or
+                    if(result is "recent" or "requested" or "accepted" or "received" or "expired" or "declined" or
                         "unsupported" or "phone-offline" or "error" or "timeout" or "empty" or "busy" or "directory-error")
                         Volatile.Write(ref historySync,result);
                     continue;

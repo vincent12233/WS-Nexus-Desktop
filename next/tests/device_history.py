@@ -182,6 +182,34 @@ def check_private(call, runtime):
     call("device.stop", ticket=ticket)
 
 
+def check_history_filing(call, runtime, enabled):
+    target = seed_private(call)
+    device = HistoryDevice(runtime).profile(MOBILE)
+    scope = dict(scope="single", peer=CONTACT)
+    ticket = call("device.probe", **grant(call), **scope, me=MOBILE, consent=True)["ticket"]
+    assert poll(call, ticket)["phase"] == "ready"
+    call("device.start", ticket=ticket, **scope, confirm=True, background=True, suggestFill=enabled)
+    target["ticket"] = ticket
+    until(lambda: device.commands("add"))
+    # The phone returns the question only after its answer has arrived live.
+    at = int(time())
+    device.private("教师", at=at)
+    wait(lambda: call("workspace.thread", **target), lambda row: len(row["messages"]) == 1)
+    assert not call("assistant.facts")["total"]
+    question = dict(id="QUESTION", at=at-30, outgoing=True, body="您的职业是什么？")
+    for expected in (1, 0):
+        operation, command = request(call, device, target)
+        device.reply(command, [question])
+        assert finish(call, operation)["added"] == expected
+        facts = call("assistant.facts")["rows"]
+        assert len(facts) == int(enabled)
+        if enabled:
+            fact, = facts
+            assert fact["threadId"] == target["threadId"] and fact["customerId"] == target["customerId"]
+            assert fact["suggestion"] == "教师" and fact["question"] == question["body"] and not fact["job"]
+    call("device.stop", ticket=ticket)
+
+
 def check_early_receipts(call, runtime):
     from private_changes import start
     target, device, ticket = start(call, runtime)
@@ -340,6 +368,9 @@ def main():
             assert not call("device.list")["errors"]
         with TemporaryDirectory() as home, workspace(home, create=True) as call:
             check_early_receipts(call, runtime)
+        for enabled in (True, False):
+            with TemporaryDirectory() as home, workspace(home, create=True) as call:
+                check_history_filing(call, runtime, enabled)
         check_ui(runtime)
     print("On-demand device history, authorization, cancellation, isolation, pagination and desktop controls passed.")
 

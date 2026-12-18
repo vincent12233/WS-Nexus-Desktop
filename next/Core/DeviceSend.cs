@@ -6,7 +6,7 @@ namespace Nexus;
 internal sealed partial class DeviceImport
 {
     sealed record Transfer(string Operation,Task<WahaClient.Sent> Task,
-        Action<SqliteConnection,string,WahaClient.Sent?> Persist,int Room);
+        Action<SqliteConnection,string,WahaClient.Sent?> Persist,int Room,bool PrivateReply);
     sealed record Receipt(string Account,string Role,string Ticket,string Phase,string Error);
     readonly Dictionary<string,Receipt> receipts=new();
     (string Ticket,int Version)? approvedConnection;
@@ -64,11 +64,12 @@ internal sealed partial class DeviceImport
         return StartTransfer(job,item.Operation,()=>job.Send(item,serial,db),(connection,phase,result)=>
             Workspace.FinishSend(connection,item,phase,result?.Id??"",result?.At??0,result?.Ack,
                 job.Submission==previous?null:job.Submission,
-                (sql,external)=>job.ApplyEarlyChange(sql,item.Phone,external,result!.Id)));
+                (sql,external)=>job.ApplyEarlyChange(sql,item.Phone,external,result!.Id),
+                job.SuggestFill?item.Generation:null,job.FillWhenLinked),privateReply:true);
     }
 
     Receipt StartTransfer(Job job,string operation,Func<Task<WahaClient.Sent>> send,
-        Action<SqliteConnection,string,WahaClient.Sent?> persist,int room=0)
+        Action<SqliteConnection,string,WahaClient.Sent?> persist,int room=0,bool privateReply=false)
     {
         var pending=new Receipt(job.Account,job.Role,operation,"sending","");
         if(receipts.Count>=128)
@@ -77,8 +78,8 @@ internal sealed partial class DeviceImport
             if(old!=null)receipts.Remove(old.Ticket);
         }
         receipts[operation]=pending;
-        try { job.Sending=new(operation,send(),persist,room); }
-        catch(Exception e) { job.Sending=new(operation,Task.FromException<WahaClient.Sent>(e),persist,room); }
+        try { job.Sending=new(operation,send(),persist,room,privateReply); }
+        catch(Exception e) { job.Sending=new(operation,Task.FromException<WahaClient.Sent>(e),persist,room,privateReply); }
         return pending;
     }
 

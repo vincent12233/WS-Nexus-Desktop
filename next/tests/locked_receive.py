@@ -81,6 +81,9 @@ def check_assistants(home, a, b):
         assert row["ticket"] != back and row["background"] and not row["send"]
         rejected(lambda: call("device.poll", ticket=front), "已结束")
         rejected(lambda: call("device.now", ticket=back), "已结束")
+        grant_reply = dict(account="A", phone=row["phone"], peer=CONTACT, approval=row["approval"], confirm=True)
+        rejected(lambda: call("device.enableSend", ticket=back, **grant_reply), "已结束")
+        assert call("device.enableSend", ticket=row["ticket"], **grant_reply)["send"]
         call("device.now", ticket=row["ticket"])
         status(call, "A", "waiting", row["rounds"] + 1)
         verify(call, "A", 2)

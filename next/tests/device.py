@@ -249,6 +249,107 @@ def check_code(home, call, mock, auth):
     return ticket, auth
 
 
+def check_filing(home, mock):
+    # Newest-first pages split the question from its answer. Only one phone is in CRM.
+    mock.page_size = 2
+    for phone in (CONTACT, OTHER):
+        mock.messages[jid(phone)] = [
+            message(phone, "later", "谢谢", stamp=1730000020),
+            message(phone, "answer", "教师", stamp=1730000010),
+            message(phone, "question", "您的职业是什么？", outgoing=True),
+        ]
+    with workspace(home, create=True) as call:
+        auth = account(call)
+        customer = group_customer(call, "客户中心原档", CONTACT)
+        call("registry.save", row=dict(phone=OTHER, device="独立登记", slot="001"))
+        for _ in range(2):
+            ticket, state = probe(call, mock, auth)
+            assert state["phase"] == "ready"
+            call("device.start", ticket=ticket, scope="all", confirm=True, suggestFill=True, fillWhenLinked=True)
+            assert poll(call, ticket)["phase"] == "done"
+            snapshot = call("workspace.snapshot")
+            assert snapshot["customerCount"] == snapshot["total"] == 1
+            assert snapshot["waitingCount"] == 3
+            fact, = call("assistant.facts")["rows"]
+            assert (fact["customerId"], fact["field"], fact["suggestion"]) == (customer["id"], "job", "教师")
+            assert fact["question"] == "您的职业是什么？" and not fact["job"]
+        row, = call("assistant.fill", op="preview", ids=[fact["id"]])["rows"]
+        assert not row["blocked"]
+        call("assistant.fill", op="apply", rows=[dict(id=row["id"], token=row["token"])], confirm=True)
+        assert call("customers.detail", id=customer["id"])["row"]["job"] == "教师"
+        assert call("workspace.snapshot")["customerCount"] == 1
+        # Disabling suggestions must still receive the conversation.
+        mock.messages[jid(CONTACT)][:0] = [
+            message(CONTACT, "city", "Delhi", stamp=1730000050),
+            message(CONTACT, "ask-city", "Which city?", outgoing=True, stamp=1730000040),
+        ]
+        assert sync(call, mock, auth)["linked"] == 2
+        assert not call("assistant.facts")["total"]
+        assert call("assistant.analyze", account="A")["added"] == 1
+
+
+def check_deferred_filing(home, mock):
+    def receive(call, index, question, answer, suggest=True, fill=True, code="A", source=mock):
+        at = 1730000000 + 60 * index
+        rows = [message(OTHER, f"A{index}", answer, stamp=at+10),
+                message(OTHER, f"Q{index}", question, outgoing=True, stamp=at)]
+        rows[0]["to"] = rows[1]["from"] = jid(source.phone)
+        source.messages[jid(OTHER)][:0] = rows
+        ticket, ready = probe(call, source, grant(call, code))
+        assert ready["phone"] == source.phone
+        call("device.start", ticket=ticket, scope="single", peer=OTHER, confirm=True,
+             suggestFill=suggest, fillWhenLinked=fill)
+        result = poll(call, ticket)
+        assert result["phase"] == "done" and result["pending"] == 2, result
+
+    mock.messages[jid(OTHER)] = []
+    with workspace(home, create=True) as call:
+        account(call)
+        # Later opted-in scans must not grant permission retroactively on replay.
+        receive(call, 0, "Which city?", "Delhi", suggest=False)
+        receive(call, 1, "How old are you?", "32", fill=False)
+        receive(call, 2, "您的职业是什么？", "教师")
+        receive(call, 3, "你投资多久了？", "3年")
+        receive(call, 4, "Which city?", "Maybe Pune")
+        assert not call("workspace.snapshot")["customerCount"]
+        assert not call("assistant.facts")["total"]
+        call("assistant.authorize", account="A", archive=False)
+
+    # Delayed matching survives restart but waits for archive access and exclusion checks.
+    with workspace(home) as call:
+        customer = group_customer(call, "后来匹配", OTHER)
+        assert call("workspace.snapshot")["waitingCount"] == 10
+        call("maintenance.exclude", phone=OTHER[1:])
+        call("assistant.authorize", account="A", archive=True)
+        assert call("workspace.snapshot")["waitingCount"] == 10
+        call("maintenance.exclude", phone=OTHER[1:], remove=True)
+        detail = lambda: call("customers.detail", id=customer["id"])["row"]
+        row = detail()
+        assert (row["job"], row["years"], row["city"], row["age"]) == ("教师", "3 年", "", "")
+        assert row["version"] == customer["version"] + 1
+        assert call("workspace.snapshot")["customerCount"] == 1
+        assert {(f["field"], f["suggestion"]) for f in call("assistant.facts")["rows"]} == {
+            ("age", "32"), ("city", "Maybe Pune")}
+        batch, = call("assistant.fill", op="history")["rows"]
+        assert batch["count"] == 2 and batch["customers"] == 1
+        call("assistant.fill", op="undo", batch=batch["batch"], confirm=True)
+        assert not detail()["job"] and not detail()["years"]
+        call("assistant.authorize", account="A", archive=True)
+        assert call("assistant.fill", op="history")["total"] == 1
+        assert call("assistant.facts")["total"] == 4
+
+        # Compare all matching assistants before writing. A conflicting field stays in review.
+        account(call, "B")
+        call("customers.archive", id=customer["id"], version=detail()["version"], reason="暂时封存")
+        with server() as second:
+            second.phone = "+12025550122"
+            second.messages[jid(OTHER)] = []
+            receive(call, 4, "您的职业是什么？", "律师", code="B", source=second)
+        call("customers.archive", id=customer["id"], version=detail()["version"], restore=True)
+        assert not detail()["job"] and call("assistant.fill", op="history")["total"] == 1
+        assert {r["account"] for r in call("assistant.facts")["rows"] if r["field"] == "job"} == {"A", "B"}
+
+
 def check(home, mock):
     messages = CHATS + "/" + jid(CONTACT) + "/messages"
     with workspace(home, create=True) as call:
@@ -592,6 +693,10 @@ if __name__ == "__main__":
             scale(home, mock)
             sys.exit(0)
         check(home, mock)
+    with TemporaryDirectory() as home, server() as mock:
+        check_filing(home, mock)
+    with TemporaryDirectory() as home, server() as mock:
+        check_deferred_filing(home, mock)
     with TemporaryDirectory() as home, server() as mock:
         single_chat(home, mock)
     with TemporaryDirectory() as home, server() as mock:

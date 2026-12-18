@@ -59,7 +59,7 @@ def check(call, runtime):
     connection = device.commands("sync-settings")[0]["connectionId"]
     refuse(progress()["approval"])
     refuse(status("unsupported")["approval"])
-    failures = ("phone-offline", "declined", "timeout", "error", "expired", "empty", "busy")
+    failures = ("directory-error", "recent", "phone-offline", "declined", "timeout", "error", "expired", "empty", "busy")
     for count, failure in enumerate(failures, 1):
         failed = status(failure)
         assert failed["canRetryArchive"]

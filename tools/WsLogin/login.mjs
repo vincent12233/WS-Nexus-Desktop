@@ -58,6 +58,7 @@ function connect(restore){
     async function syncArchive(){
         if(!inbox || archive.ready || !transportLive() || (desktopGroups && !watchSelection.size))return;
         if(archiveWork)return archiveWork;
+        clearTimeout(archiveRetry);
         archiveWork=(async()=>{
             try{
                 const blocked=await archiveSnapshot(current,auth.state,live);
@@ -88,6 +89,7 @@ function connect(restore){
     }
     let online=false;
     let recentRequest=0,requestId='',requestSession='',responseTimer,bootstrapTimer,requestPending=false;
+    let initialSync=false;
     let historyWork=Promise.resolve();
     const ht=proto.HistorySync.HistorySyncType;
     const canSync=()=>privateMode && !known && accountHistory && discover;
@@ -103,22 +105,32 @@ function connect(restore){
     }
     async function requestDirectory(automatic){
         if(directoryBusy())return;
-        if(automatic){
-            // Give the phone's unsolicited initial history time to arrive before requesting another copy.
+        // Desktop login cannot read history before scope confirmation. Once the archive
+        // gate opens, request it immediately, retaining the automatic deduplication window.
+        if(initialSync){
+            if(!archive.ready)return;
+            initialSync=false;
+        }else if(automatic){
+            // Reconnects may already be receiving unsolicited history.
             if(bootstrapTimer)return;
             bootstrapTimer=setTimeout(()=>{bootstrapTimer=undefined;void fetchDirectory(true);},30000);
             bootstrapTimer.unref();return;
         }
-        await fetchDirectory(false);
+        await fetchDirectory(automatic);
     }
     async function fetchDirectory(automatic){
         if(directoryBusy() || !archive.ready)return;
         const started=recentRequest=Date.now();
         // Catch up incremental chat changes after each connection, including a brief reconnect.
         current.resyncAppState(['regular','regular_low','regular_high'],false).catch(()=>{
-            if(transportLive() && canSync() && started===recentRequest)emit('private-sync',{result:'directory-error'});
+            // A directory refresh must not overwrite a desktop history request or its result.
+            if(transportLive() && canSync() && started===recentRequest && !(desktopPrivate && requestId))
+                emit('private-sync',{result:'directory-error'});
         });
-        if(automatic && Date.now()-Math.max(lastHistoryReceived,auth.historyRequested())<15*60*1000)return;
+        if(automatic && Date.now()-Math.max(lastHistoryReceived,auth.historyRequested())<15*60*1000){
+            if(desktopPrivate && !lastHistoryReceived)finishSync('recent');
+            return;
+        }
         clearTimeout(bootstrapTimer);bootstrapTimer=undefined;
         auth.markHistoryRequested(Date.now());
         requestPending=true;
@@ -221,21 +233,29 @@ function connect(restore){
             Array.from(chats.values()).some(c=>c.allowHistory(msg,ht.ON_DEMAND))),
         shouldIgnoreJid:ignoreJid,connectTimeoutMs:25000});
     // Baileys requests its offline batch on preview and discards out-of-scope
-    // frames before decoding. Wait for the host to renew this socket's grant.
+    // frames before decoding. Login completes independently of the preview.
+    // Hold only this request (no message bodies) until the initial scope is confirmed.
     const pending=[];
-    let offlineTimer;
+    let offlineTimer,awaitingGrant=desktopPrivate && !restore;
     function resumeOffline(){
-        if(!restore)return;
+        if(awaitingGrant){
+            if(!active() || !(known || canSync() || chats.size))return;
+            awaitingGrant=false;
+        }else if(!restore)return;
         restore=undefined;
         clearTimeout(offlineTimer);
         for(const deliver of pending.splice(0))deliver();
     }
-    if(restore){
+    if(restore || awaitingGrant){
         const preview='CB:ib,,offline_preview';
-        const events=restore.rooms?[preview,'CB:message','CB:receipt']:[preview];
+        const events=restore?.rooms?[preview,'CB:message','CB:receipt']:[preview];
         for(const event of events)for(const listener of current.ws.listeners(event)){
             current.ws.off(event,listener);
             current.ws.on(event,node=>{
+                if(awaitingGrant){
+                    if(!pending.length)pending.push(()=>listener.call(current.ws,node));
+                    return;
+                }
                 if(!restore || pending.length>=128 || event!==preview && !restore.rooms.has(node.attrs.from))
                     return listener.call(current.ws,node);
                 pending.push(()=>listener.call(current.ws,node));
@@ -344,12 +364,12 @@ function connect(restore){
             job.timer=setTimeout(job.retry,5000);job.timer.unref();
             waiting.add(job);
         };
-        function defer(item,type,archived,onMedia){
+        function defer(item,type,archived,onMedia,deliver){
             if(!canSync())return;
             waitForNumber(item.key.remoteJid,pn=>{
                 if(!canSync())return;
                 if(type==='history')void directHistory({messages:[item]},pn?()=>pn:lookup,
-                    deliverBatch,()=>canSync() && active(),allowed,archive.permits,archived,{onMedia,withReactions,remember});
+                    deliver,()=>canSync() && active(),allowed,archive.permits,archived,{onMedia,withReactions,remember});
                 else void receive({messages:[item],type},pn);
             },archived);
         }
@@ -434,12 +454,31 @@ function connect(restore){
             contacts?.directory(data.people);
             return emit('private-batch',data);
         }
+        // A directory entry alone never opens a conversation. Count only authorized
+        // message batches and media offers, including late LID resolution for this request.
+        function trackHistory(attempt,offer){
+            let received=false;
+            function report(){
+                if(received || attempt!==requestId || !canSync() || !active())return;
+                received=true;
+                lastHistoryReceived=Date.now();
+                finishSync('received');
+            }
+            return {
+                deliver(data){
+                    const drain=deliverBatch(data);
+                    if(data.texts.length)report();
+                    return drain;
+                },
+                onMedia:offer && ((...args)=>{if(offer(...args))report();})
+            };
+        }
         current.ev.on('messaging-history.set',async batch=>{
             if(history?.owns(batch))return;
             const archived=archiveGrant,attempt=requestId;
             const directory=directoryType(batch.syncType) && !batch.fullHistorySyncOnDemandRequestMetadata?.requestId &&
                 !batch.peerDataRequestSessionId;
-            const onMedia=directory || currentRequest(batch)?historyMedia:undefined;
+            const offer=directory || currentRequest(batch)?historyMedia:undefined;
             if(!archive.ready)await (archiveWork??firstArchiveAttempt);
             if(!transportLive() || !archive.ready)return;
             batch=privateBatch(batch);
@@ -449,9 +488,11 @@ function connect(restore){
             historyWork=historyWork.then(async ()=>{
                 if(!active())return;
                 for(const pair of batch.lidPnMappings??[])mapped(pair);
-                await directHistory(batch,lookup,deliverBatch,active,allowed,archive.permits,archived,
-                    {onMedia,withReactions,remember,onMissing:item=>defer(item,'history',archived,onMedia)});
                 const matched=currentRequest(batch);
+                const {deliver,onMedia}=desktopPrivate && (directory || matched)
+                    ?trackHistory(attempt,offer):{deliver:deliverBatch,onMedia:offer};
+                await directHistory(batch,lookup,deliver,active,allowed,archive.permits,archived,
+                    {onMedia,withReactions,remember,onMissing:item=>defer(item,'history',archived,onMedia,deliver)});
                 // Flush originals first so old controls do not exhaust the live out-of-order queue.
                 if(desktopPrivate && (directory || matched))for(const item of batch.messages??[]){
                     if(!active())return;
@@ -461,12 +502,10 @@ function connect(restore){
                 }
                 // Starting a retry cannot cancel unsolicited history or let it complete the new request.
                 if(!active() || attempt!==requestId)return;
-                if((batch.chats?.length || batch.messages?.length) && (directory || matched)){
-                    lastHistoryReceived=Date.now();
+                if(!desktopPrivate){
+                    if((batch.chats?.length || batch.messages?.length) && (directory || matched))lastHistoryReceived=Date.now();
                     finishSync('received');
-                }else if(desktopPrivate && matched && requestPending && batch.progress===100 &&
-                    batch.chats?.length===0 && batch.messages?.length===0)finishSync('empty');
-                else if(!desktopPrivate)finishSync('received');
+                }else if(matched && requestPending && batch.progress===100)finishSync('empty');
             }).catch(()=>{if(active() && attempt===requestId)finishSync('error');});
         });
         const observeChats=chats=>{
@@ -478,7 +517,7 @@ function connect(restore){
         current.ev.on('chats.upsert',observeChats);
         current.ev.on('chats.update',observeChats);
         control=async cmd=>{
-            if(desktopPrivate && (cmd.action==='sync-settings' || cmd.action==='add' && cmd.connectionId || cmd.includeArchived===true || cmd.historyMedia===true) && cmd.connectionId!==connectionId)return;
+            if(desktopPrivate && (cmd.action==='sync-settings' || cmd.action==='add' && (awaitingGrant || cmd.connectionId) || cmd.includeArchived===true || cmd.historyMedia===true) && cmd.connectionId!==connectionId)return;
             if(contacts && cmd.action==='desktop-book')return contacts.book(cmd);
             if(contacts && cmd.action==='desktop-contact')return contacts.lookup(cmd);
             const reacting=cmd.action==='desktop-react',changing=reacting || cmd.action==='desktop-change';
@@ -576,10 +615,11 @@ function connect(restore){
                 clearPrivate(true);
                 const offer=(item,phone,archived)=>{
                     if(historyMedia===offer && !ownMember({identity:item.key.remoteJid,phone}))
-                        media.offer(item,phone,false,archived,true);
+                        return media.offer(item,phone,false,archived,true);
                 };
                 historyMedia=desktopPrivate && active() && canSync() && mediaEnabled && cmd.historyMedia===true?offer:undefined;
                 resumeOffline();
+                initialSync=desktopPrivate && canSync() && cmd.initialSync===true;
                 if(canSync())await requestDirectory(cmd.automatic===true);
                 else{contacts?.reset();clearTimeout(responseTimer);clearTimeout(bootstrapTimer);bootstrapTimer=undefined;requestPending=false;requestId='';recentRequest=0;}
                 return;
@@ -857,6 +897,12 @@ function connect(restore){
             return;
         }
         auth.save(data);
+        // Pairing can deliver the index key in the first offline batch. Recheck
+        // immediately so its following messages wait for a verified snapshot.
+        if(desktopPrivate && !awaitingGrant && active() && data.myAppStateKeyId && !archive.ready){
+            if(archiveWork)archiveWork=archiveWork.then(syncArchive);
+            else void syncArchive();
+        }
     });
     current.ev.on('connection.update',async update=>{
         if(stopped || socket!==current)return;

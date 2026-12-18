@@ -1,4 +1,4 @@
-"""Read-only verification against temporary encrypted copies. Set PREVIOUS_BRIDGE for a real v1–10 upgrade."""
+"""Read-only verification against temporary encrypted copies. Set PREVIOUS_BRIDGE for a real v1–11 upgrade."""
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -83,7 +83,7 @@ def check(home):
         for item in index["rows"]:
             result = verify(call, id=item["id"])
             assert result["digest"] == item["digest"]
-            assert result["version"] == 11
+            assert result["version"] == 12
         call("maintenance.verifyBackup", original="../workspace.db", expect_error="副本已变化")
         call("maintenance.verifyBackup", id=auto, original="both", expect_error="一份")
         call("maintenance.verifyBackup", expect_error="一份")

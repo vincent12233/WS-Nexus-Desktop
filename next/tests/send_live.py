@@ -97,8 +97,13 @@ def test(home, mock):
         assert not call("send.available", account="A", peer=CONTACT)["available"]
         ticket = online(call, mock, send=False)
         call("send.prepare", **draft("ready"), expect_error="只允许接收")
-        call("device.stop", ticket=ticket)
-        ticket = online(call, mock)
+        row, = call("device.list")["rows"]
+        access = dict(ticket=ticket, approval=row["approval"], account="A", phone=SELF, peer=CONTACT)
+        call("device.enableSend", **access, expect_error="确认")
+        call("device.enableSend", **dict(access, approval=-1), confirm=True, expect_error="重新核对")
+        call("device.enableSend", **dict(access, peer=OTHER), confirm=True, expect_error="范围")
+        assert not call("send.available", account="A", peer=CONTACT)["available"]
+        assert call("device.enableSend", **access, confirm=True)["ticket"] == ticket
         assert call("send.available", account="A", peer=CONTACT)["phone"] == SELF
         assert not call("send.available", account="A", peer=OTHER)["available"]
         call("send.prepare", **draft("中文"), expect_error="拦截中文")
@@ -241,6 +246,39 @@ def test(home, mock):
             assert proof() == dict(original, version=version)
 
 
+def concurrent_reply(call, mock):
+    account(call)
+    call("assistant.authorize", account="A", archive=True, media=True)
+    saved = group_chat(call, "并行收发", CONTACT)
+    target = dict(account="A", threadId=saved["threadId"], customerId=saved["id"])
+    ticket = online(call, mock)
+    call("workspace.draft", **target, text="hello")
+    proof = dict(**target, lastId=0, version=saved["version"], generation=call("workspace.thread", **target)["generation"],
+                 phone=CONTACT, expectedDraft="hello", expectedFile="")
+    op = call("send.prepare", **proof)["operation"]
+    request = call("send.start", **proof, confirm=True, operation=op)
+    try:
+        assert mock.blocked.wait(5)
+        # The receive endpoint can report a sent message before the POST returns.
+        now = int(time())
+        mock.messages[jid(CONTACT)] = [message(CONTACT, "live", "concurrent", False, now+1),
+                                       dict(message(CONTACT, "R1", "hello", True, now), ack=3)]
+        call("device.now", ticket=ticket)
+        wait_for_round(call, 2)
+        assert call("send.poll", ticket=request["ticket"], account="A")["phase"] == "sending"
+        data = call("workspace.thread", **target)
+        assert [m["text"] for m in data["messages"]] == ["hello", "concurrent"]
+        assert data["draft"] == "hello"
+    finally:
+        mock.release.set()
+    wait_for_result(call, request, "sent")
+    data = call("workspace.thread", **target)
+    assert len(mock.posts) == 1 and not data["draft"]
+    assert [m["text"] for m in data["messages"]] == ["hello", "concurrent"]
+    assert data["messages"][0]["delivery"] == "已读" and data["lastId"] == data["messages"][1]["id"]
+    call("device.stop", ticket=ticket)
+
+
 def legacy_quotes(call, mock):
     account(call)
     call("assistant.authorize", account="A", archive=True, media=True)
@@ -292,6 +330,12 @@ def legacy_quotes(call, mock):
 
 
 if __name__ == "__main__":
+    with TemporaryDirectory() as tmp, server() as mock, workspace(tmp, create=True) as call:
+        mock.RequestHandlerClass = Replies
+        mock.posts, mock.code, mock.delay = [], 200, True
+        mock.messages[jid(CONTACT)] = []
+        concurrent_reply(call, mock)
+    print("PASS incoming message and earlier echo before HTTP acknowledgement")
     with TemporaryDirectory() as tmp, server() as mock, workspace(tmp, create=True) as call:
         mock.RequestHandlerClass = Replies
         mock.posts, mock.code, mock.delay = [], 200, False

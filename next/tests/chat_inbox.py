@@ -63,7 +63,7 @@ def check(context, home):
         assert messages.evaluate("el=>el.scrollHeight-el.scrollTop-el.clientHeight<2")
         if shots:
             page.screenshot(path=shots / "inbox-markers.png", animations="disabled")
-        # Pin an unselected CRM conversation without leaving the read-only unlinked thread.
+        # Pin an unselected CRM conversation without leaving the unlinked thread.
         rows.first.click()
         expect(chat.locator(".chat-waiting")).to_be_visible()
         rows.last.click(button="right")
@@ -88,7 +88,13 @@ def check(context, home):
         rows.click()
         expect(chat.locator(".chat-waiting")).to_be_visible()
         expect(chat.locator(".message")).to_have_count(2)
-        expect(chat.locator(".compose")).to_have_count(0)
+        editor = chat.locator(".compose").get_by_label("回复草稿", exact=True)
+        expect(editor).to_be_editable()
+        editor.fill("还未登录")
+        expect(chat.get_by_role("button", name="在线发送", exact=True)).to_be_disabled()
+        editor.press("Enter")
+        expect(editor).to_have_value("还未登录")
+        expect(chat.locator(".message")).to_have_count(2)
         search = chat.get_by_role("button", name="查找当前会话")
         page.keyboard.press("Control+f")
         query = chat.get_by_label("查找待关联消息")
@@ -104,6 +110,7 @@ def check(context, home):
         expect(chat.locator(".message")).to_contain_text("你好")
         search.click()
         expect(chat.locator(".message")).to_have_count(2)
+        expect(editor).to_have_value("还未登录")
         if shots:
             page.screenshot(path=shots / "waiting.png")
         for category in ("未进群", "报名", "开户", "入金", "跟票"):
@@ -116,6 +123,13 @@ def check(context, home):
         expect(chat.locator(".compose textarea")).to_be_enabled()
         expect(chat.locator(".identity h2")).to_have_text("客户中心甲")
         choose("全部")
+        choose("筛选会话")
+        people.get_by_label("仅有草稿").check()
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("待关联")
+        expect(rows.locator(".draft-label")).to_have_text("草稿")
+        choose("清除筛选")
+        expect(rows).to_have_count(2)
         people.get_by_label("搜索会话").fill("096-000 1999")
         expect(rows).to_have_count(1)
         expect(rows).to_contain_text("待关联")
@@ -138,6 +152,39 @@ def check(context, home):
         expect(rows.last).to_contain_text("客户中心甲")
         choose("上一页")
         expect(rows.first).to_contain_text("待匹配51")
+        # Freeze the older page across both a new message and an interleaved backfill.
+        with workspace(home) as peer:
+            def receive(rows):
+                peer("assistant.import", account="A", phone="0960010051", privateConfirmed=True, rows=rows)
+            receive([dict(stamp=f"2026-01-03 12:{i:02d}", external=f"msg-{i}",
+                          body=f"已收{i}", direction="来信") for i in range(55)])
+            expect(rows.first).to_contain_text("已收54")
+            rows.first.click()
+            chat.get_by_role("button", name="更早的消息").click()
+            expect(messages.locator(".message")).to_have_count(6)
+            before = messages.locator(".message").all_text_contents()
+            receive([dict(stamp="2026-01-03 12:03", external="older", body="补收", direction="来信"),
+                     dict(stamp="2026-01-03 12:56", external="new", body="最新来信", direction="来信")])
+            latest = chat.get_by_role("button", name="有新增消息 · 查看最新")
+            expect(latest).to_be_visible()
+            assert messages.locator(".message").all_text_contents() == before
+            latest.click()
+            expect(messages).to_contain_text("最新来信")
+            messages.evaluate("el=>el.scrollTop=0")
+            page.wait_for_function("document.querySelector('.messages.scrolled-away') !== null")
+            receive([dict(stamp="2026-01-03 12:57", external="question", body="您的职业是什么？", direction="回复"),
+                     dict(stamp="2026-01-03 12:58", external="answer", body="教师", direction="来信")])
+            expect(latest).to_be_visible()
+            expect(messages).not_to_contain_text("教师")
+            latest.click()
+            expect(messages).to_contain_text("教师")
+            group_customer(peer, "后续匹配", "0960010051")
+            chat.get_by_role("button", name="检查本会话补档").click()
+            review = page.locator("[data-screen=enrich] tbody tr")
+            expect(review).to_have_count(1)
+            expect(review).to_contain_text("后续匹配")
+            expect(review).to_contain_text("教师")
+            assert peer("workspace.snapshot")["customerCount"] == 2
         assert not errors, errors
     finally:
         page.close()
@@ -151,4 +198,4 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
         check(browser.new_context(offline=True, viewport={"width": 1250, "height": 800}), tmp)
         browser.close()
-    print("Private inbox verified: list, jump to latest, context menu, pinning, keyboard, direction, profile filters, read-only pending conversations.")
+    print("Private inbox verified: list, jump to latest, context menu, pinning, keyboard, direction, profile filters, offline pending drafts.")

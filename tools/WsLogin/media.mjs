@@ -38,7 +38,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember){
                     // The desktop may already have the file and decline the pending offer.
                     emit('desktop-ack',{phone,id:k.id,outgoing:true,archived,ack});
                 }
-                return;
+                return true;
             }
             // Count both offers awaiting approval and approved jobs, reserving space for live messages.
             if(pending.size>=(history?64:256)){
@@ -50,7 +50,7 @@ export function mediaInbox(emit,download,active,permits=()=>true,remember){
             pending.set(token,{msg,row,size,downloadType,issue,key:k});
             if(room)emit('group-media-offer',{...info,request:token,name:row.name,mime:row.mime});
             else emit('private-media-offer',{token,...info});
-            return;
+            return true;
         }
     }
     async function drain(){

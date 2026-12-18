@@ -299,11 +299,53 @@ def check_pairing(context, home, mock):
         process.wait(timeout=10)
 
 
+def check_chat_login(context, home, mock):
+    # A new workspace with no customer records must still receive online conversations.
+    with workspace(home, create=True) as call:
+        account(call)
+        assert not call("workspace.snapshot")["contacts"]
+    page, process, errors = connect(context, home)
+    try:
+        page.locator("input[name=password]").fill(PASSWORD)
+        page.get_by_role("button", name="解锁并进入").click()
+        page.locator("[data-tab=chat]").click()
+        chat = page.locator(".chat-private")
+        expect(chat.get_by_label("搜索会话")).to_be_visible()
+        chat.get_by_label("搜索会话").fill("先前筛选")
+        chat.get_by_role("button", name="登录 WhatsApp 并同步私聊").click()
+        dialog = page.get_by_role("dialog", name="接收私聊 · A")
+        dialog.get_by_label("本机端口").fill(str(mock.port))
+        dialog.get_by_label("会话名称").fill("default")
+        dialog.get_by_label("访问密钥").fill("test")
+        dialog.get_by_label("我允许检查此会话的登录身份").check()
+        dialog.get_by_role("button", name="核对身份").click()
+        expect(dialog.get_by_label("接收范围")).to_have_value("all")
+        expect(dialog.get_by_label("保持在线连接")).to_be_checked()
+        start = dialog.get_by_role("button", name="开始接收")
+        expect(start).to_be_disabled()
+        assert not mock.pages
+        dialog.get_by_label("我确认这是助理 A 的账号").check()
+        start.click()
+        expect(dialog).to_have_count(0)
+        expect(chat.get_by_label("搜索会话")).to_have_value("")
+        expect(chat.locator(".person")).to_have_count(2)
+        chat.locator(".person").filter(has_text="合成回复").click()
+        expect(chat.locator(".messages")).to_contain_text("合成来信")
+        expect(chat.locator(".messages")).to_contain_text("合成回复")
+        mock.messages[jid(CONTACT)].insert(0, message(CONTACT, "M4", "上线后新消息", stamp=1730000010))
+        expect(chat.locator(".messages")).to_contain_text("上线后新消息", timeout=25000)
+        assert not errors, errors
+    finally:
+        page.close()
+        process.stdin.close()
+        process.wait(timeout=10)
+
+
 if __name__ == "__main__":
     expect.set_options(timeout=15000)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
-        for scenario in (check, check_pairing):
+        for scenario in (check_chat_login, check, check_pairing):
             with tempfile.TemporaryDirectory() as home, server() as mock:
                 context = browser.new_context(offline=True, viewport={"width": 1440, "height": 900})
                 scenario(context, home, mock)

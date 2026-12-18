@@ -170,7 +170,7 @@ internal sealed partial class DeviceImport
                     var message=row with {Id=DirectClient.Key(peer,row.FromMe,row.Id)};
                     string external=External(sql,peer,message);
                     int saved=Assistant.Receive(sql,Account,peer,external,LocalStamp(row.At),
-                        row.FromMe,row.Body,archived,backfill:true);
+                        row.FromMe,row.Body,archived,backfill:true,fillGeneration:suggestFill?access.Generation:null);
                     ObserveOriginal(sql,peer,external,message);
                     if(saved==1)throw Changed(); // The original customer must still own this number.
                     Workspace.UpdateAck(sql,Account,peer,external,WithEarlyReceipts(message,deferred).Ack);
@@ -189,6 +189,7 @@ internal sealed partial class DeviceImport
             string from=inserted==0?"":savedRows[0].stamp,through=inserted==0?"":savedRows[^1].stamp;
             if(inserted>0)
             {
+                if(!group && suggestFill)Assistant.SuggestReceived(sql,Account,target.Target,(int)before);
                 string source=group?$"seat:{Role}:{target.Id}:device:":"wa:history:";
                 sql.Exec("""
                     INSERT INTO auto_batch(account,generation,digest,file,folder,stamp,received,applied,pending,skipped,started,ended)

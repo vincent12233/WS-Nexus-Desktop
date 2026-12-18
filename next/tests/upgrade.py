@@ -1,4 +1,4 @@
-"""Test a prior encrypted workspace. Pass its Bridge DLL and schema version (1 to 10)."""
+"""Test a prior encrypted workspace. Pass its Bridge DLL and schema version (1 to 11)."""
 from base64 import b64encode
 import hashlib
 import json
@@ -14,7 +14,7 @@ from pathlib import Path
 if not sys.platform.startswith("linux"):
     raise SystemExit("Only Linux HOME/XDG isolation is supported for this test.")
 schema = int(sys.argv[2]) if len(sys.argv) > 2 else 2
-latest = 11
+latest = 12
 assert 1 <= schema < latest
 old = Path(sys.argv[1]).resolve(strict=True)
 current = Path(__file__).resolve().parents[1] / "Bridge/bin/Release/net10.0/Nexus.Bridge.dll"
@@ -56,6 +56,10 @@ def check_history(call, enabled):
     if schema >= 10:
         msg, = page["messages"]
         assert msg["reaction"] == "👏" and not msg.get("myReaction") and not msg.get("peerReaction")
+    if schema >= 11:
+        waiting = call("assistant.pending", account="A", phone="+12025550166")
+        assert waiting["total"] == 1 and waiting["rows"][0]["body"] == "待关联来信"
+        assert call("workspace.snapshot")["customerCount"] == 1
     if schema >= 6:
         history = call("assistant.room", **room)
         assert history["enabled"] is enabled
@@ -81,6 +85,10 @@ with tempfile.TemporaryDirectory() as tmp:
             call("assistant.message", threadId=thread, customerId=customer["id"], account="A",
                  op="reaction", ids=[msg["id"]], value="👏")
         call("workspace.draft", threadId=thread, text="旧版未发草稿")
+        if schema >= 11:
+            call("assistant.authorize", account="A", archive=True)
+            call("assistant.import", account="A", phone="+12025550166", privateConfirmed=True,
+                 rows=[dict(direction="来信", body="待关联来信", external="prior", stamp="2026-01-02 10:00")])
         preview = call("registry.preview", rows=[dict(phone=phone, device="设备1", slot="001")])
         batch = call("registry.import", **preview)
         if schema >= 6:

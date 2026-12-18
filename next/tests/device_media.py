@@ -168,7 +168,7 @@ def media_receipts():
 
 
 def media_after_join():
-    # The text-only cursor ends on page one. A newly eligible photo is on page two.
+    # A photo on page two stays with the pending number until the CRM matches it.
     with TemporaryDirectory() as home, workspace(home, create=True) as call, server() as mock:
         fixture(mock)
         account(call)
@@ -180,14 +180,33 @@ def media_after_join():
                                 message(CONTACT, "PREV", "上一条", stamp=1730000001), photo]}
         ticket, _ = probe(call, mock, grant(call))
         call("device.start", ticket=ticket, scope="all", media=True, confirm=True, background=True, interval=5)
-        assert status(call, "A", "waiting", 1)["pending"] == 2 and not mock.fetches
+        assert status(call, "A", "waiting", 1)["pending"] == 3
+        assert call("workspace.snapshot")["customerCount"] == 0
+        assert mock.fetches == [urlsplit(photo["media"]["url"]).path]
         group_customer(call, "群成员", CONTACT)
         call("device.now", ticket=ticket)
-        assert status(call, "A", "waiting", 2)["linked"] == 1, mock.fetches
+        assert status(call, "A", "waiting", 2)["linked"] == 0, mock.fetches
         assert mock.fetches == [urlsplit(photo["media"]["url"]).path]
         contact, = call("workspace.snapshot")["contacts"]
         rows = call("workspace.thread", threadId=contact["threadId"])["messages"]
         assert [r["text"] for r in rows] == ["图注", "上一条", "新消息"] and rows[0]["filename"] == "产品.png"
+        saved = call("assistant.file", threadId=contact["threadId"], id=rows[0]["id"])
+        assert b64decode(saved["data"]) == b64decode(solid_png())
+
+
+def withheld_media():
+    with TemporaryDirectory() as home, workspace(home, create=True) as call, server() as mock:
+        fixture(mock)
+        account(call)
+        call("assistant.authorize", account="A", archive=True, media=True)
+        # A missing exact match can mean the number is archived or stored under a different spelling.
+        old = call("customers.save", name="回收站客户", phone=CONTACT)
+        call("customers.archive", id=old["id"], version=1, reason="已归档")
+        call("customers.save", name="同号待核实", phone=OTHER[1:])
+        ticket, _ = probe(call, mock, grant(call))
+        call("device.start", ticket=ticket, scope="all", media=True, confirm=True)
+        assert poll(call, ticket)["pending"] == 1
+        assert not mock.fetches
 
 
 def main():
@@ -221,10 +240,10 @@ def main():
         mock.fetches.clear()
         sent.update(ack=3, ackName="READ")
         result = receive(True)
-        assert (result["linked"], result["pending"], result["duplicate"]) == (4, 0, 1), result
-        assert len(mock.fetches) == 8, mock.fetches
-        assert all(not any(key in path for key in ("EXTERNAL", "ONCE", "UNLINKED", "MIXED")) for path in mock.fetches)
-        thread = call("assistant.pending", account="A", all=True)["rows"][0]["threadId"]
+        assert (result["linked"], result["pending"], result["duplicate"]) == (4, 1, 1), result
+        assert len(mock.fetches) == 9 and sum("UNLINKED" in path for path in mock.fetches) == 1, mock.fetches
+        assert all(not any(key in path for key in ("EXTERNAL", "ONCE", "MIXED")) for path in mock.fetches)
+        thread = call("assistant.pending", account="A", phone=CONTACT, all=True)["rows"][0]["threadId"]
         customer = next(c for c in call("workspace.snapshot", threadId=thread)["contacts"] if c["threadId"] == thread)
         target = dict(account="A", customerId=customer["id"], threadId=thread)
         card = dict(target, version=customer["version"], peer=CONTACT)
@@ -311,6 +330,7 @@ def main():
 
 
 if __name__ == "__main__":
+    withheld_media()
     media_after_join()
     media_receipts()
     main()

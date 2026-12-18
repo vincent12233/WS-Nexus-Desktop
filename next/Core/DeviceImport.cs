@@ -101,7 +101,13 @@ internal sealed partial class DeviceImport(object serial)
                 if(job.Sending!=null)
                 {
                     Finish(db,job,false);
-                    if(job.Sending!=null&&!job.Direct){job.CheckAccess(db); continue;}
+                    if(job.Sending is { } pending&&!job.Direct)
+                    {
+                        job.CheckAccess(db);
+                        // FinishSend can adopt a private echo that arrives before the HTTP response.
+                        // Keep group sends and message edits serialized with their receive pass.
+                        if(!pending.PrivateReply)continue;
+                    }
                 }
                 job.ExpireBook();
                 if(!job.Due) continue;
@@ -197,6 +203,7 @@ internal sealed partial class DeviceImport(object serial)
                 case "device.check": job.Check(db); break;
                 case "device.control": job.Control(db,args); break;
                 case "device.start": job.Start(db,args); break;
+                case "device.enableSend": job.EnableSend(db,args); revision++; break;
                 case "device.now": job.Wake(db); break;
                 case "device.retryArchive": job.RetryArchive(db,args); break;
                 default: throw new ArgumentException("没有此接收操作。");

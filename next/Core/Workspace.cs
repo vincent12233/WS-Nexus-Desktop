@@ -223,7 +223,7 @@ public static partial class Workspace
         if (ReadOnly(sql,threadId)) throw new InvalidOperationException("账号已停用或撤权，仅可查看历史。");
     }
 
-    internal static void CheckReply(ModuleDb data,int threadId,string text)
+    internal static void CheckReply(ModuleDb data,int threadId,string text,string? account=null)
     {
         static bool ContainsHan(string text)
         {
@@ -234,8 +234,8 @@ public static partial class Workspace
         }
 
         if(ContainsHan(text) && data.Id("""
-            SELECT a.block FROM ws_thread t JOIN as_auth a ON t.account=a.account WHERE t.id=$p0
-            """,threadId)==1)
+            SELECT block FROM as_auth WHERE account=coalesce($p1,(SELECT account FROM ws_thread WHERE id=$p0))
+            """,threadId,account)==1)
             throw new InvalidOperationException("此助理已拦截中文回复。请修改文字或调整授权偏好。");
     }
 
@@ -289,19 +289,35 @@ public static partial class Workspace
         const string source=" FROM ws_recovered_draft WHERE "+DraftScope.Match;
         if(op=="count")return new {total=sql.Id("SELECT count(*)"+source,scope.Values())};
         if(op=="list"){
-            var rows=sql.Rows("SELECT token,body,stamp"+source+" ORDER BY id DESC LIMIT 10 OFFSET $p5",
-                r=>new{token=r.GetString(0),text=r.GetString(1),stamp=r.GetString(2)},scope.Values(Number(args,"offset")));
+            var rows=sql.Rows("""
+                SELECT token,body,stamp,(SELECT filename FROM wa_waiting_copy WHERE recovery=ws_recovered_draft.id)
+                """+source+" ORDER BY id DESC LIMIT 10 OFFSET $p5",
+                r=>new{token=r.GetString(0),text=r.GetString(1),stamp=r.GetString(2),filename=r.IsDBNull(3)?null:r.GetString(3)},
+                scope.Values(Number(args,"offset")));
             return new {rows,total=sql.Id("SELECT count(*)"+source,scope.Values())};
         }
         if(op is not ("discard" or "restore"))throw new ArgumentException("请选择草稿副本操作。");
         string text=Text(args,"text",16000,multiline:true);
-        if(sql.Exec("DELETE"+source+" AND token=$p5 AND body=$p6",scope.Values(Text(args,"recoveryKey",32),text))!=1)
-            throw new InvalidOperationException("草稿副本已有变化，请重新查看。");
+        long copy=sql.Id("SELECT id"+source+" AND token=$p5 AND body=$p6",scope.Values(Text(args,"recoveryKey",32),text));
+        if(copy==0)throw new InvalidOperationException("草稿副本已有变化，请重新查看。");
         if(op=="restore" && sql.Exec(scope.Kind=="assistant"
             ? "UPDATE ws_thread SET draft=$p1 WHERE id=$p0 AND draft='' AND NOT EXISTS(SELECT 1 FROM as_draft_file WHERE thread=$p0)"
             : "UPDATE as_room SET draft=$p1 WHERE id=$p0 AND draft=''",scope.Target,text)!=1)
             throw new InvalidOperationException("已有文字或附件，请先核对当前草稿。副本仍保留。");
-        return new {op};
+        DraftFile? draftFile=null;
+        if(op=="restore" && scope.Kind=="assistant")
+        {
+            draftFile=sql.Rows("""
+                SELECT filename,token FROM wa_waiting_copy WHERE recovery=$p0
+                """,r=>new DraftFile(r.GetString(0),r.GetString(1)),copy).SingleOrDefault();
+            if(draftFile!=null && sql.Exec("""
+                INSERT INTO as_draft_file(thread,filename,attachment,token)
+                SELECT $p0,f.filename,f.attachment,f.token FROM wa_waiting_copy f JOIN ws_customer c ON c.phone=f.peer
+                WHERE f.recovery=$p1 AND c.id=$p2 AND c.archived=0
+                """,scope.Target,copy,scope.Customer)!=1)throw Changed();
+        }
+        sql.Exec("DELETE FROM ws_recovered_draft WHERE id=$p0",copy);
+        return new {op,draftFile};
     }
 
     // Only a live composer can retry a lost reply. Keep a bounded set of hashes per unlocked
@@ -471,7 +487,12 @@ public static partial class Workspace
             {
                 contacts, total, accounts, groups, groupCount = groups.Count, activity, trend,
                 customerCount, waitingCount = Int("SELECT count(*) FROM as_pending WHERE message IS NULL"),
-                unreadCount = Int("SELECT count(*) FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c ON c.id=t.customer WHERE t.unread=1 AND c.archived=0"),
+                unreadCount = Int("""
+                    SELECT (SELECT count(*) FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c
+                        ON c.id=t.customer WHERE t.unread=1 AND c.archived=0)
+                    + (SELECT count(*) FROM (SELECT 1 FROM wa_waiting_unread u CROSS JOIN as_pending p ON p.id=u.pending
+                        WHERE p.message IS NULL GROUP BY p.account,p.phone))
+                    """),
                 pendingCount = Int("SELECT count(*) FROM ws_review r CROSS JOIN ws_thread t ON t.id=r.thread CROSS JOIN ws_customer c ON c.id=t.customer WHERE r.result IS NULL AND c.archived=0"),
                 factCount = Int("SELECT count(*) FROM as_fact f CROSS JOIN ws_message m ON m.id=f.message CROSS JOIN ws_thread t ON t.id=m.thread CROSS JOIN ws_customer c ON c.id=t.customer WHERE f.result IS NULL AND c.archived=0")
             };
@@ -483,7 +504,6 @@ public static partial class Workspace
                 r => new ThreadState(r.GetString(0),r.GetInt32(1)), threadId)
                 .SingleOrDefault() ?? throw Missing();
 
-        sealed record DraftFile(string filename,string token);
         DraftFile? FileFor(int threadId) => Rows("SELECT filename,token FROM as_draft_file WHERE thread=$p0",
             r=>new DraftFile(r.GetString(0),r.GetString(1)),threadId).SingleOrDefault();
 
@@ -783,7 +803,8 @@ public static partial class Workspace
                     checked_phone=CASE WHEN $p2 THEN '' ELSE checked_phone END
                 """,id,raw,changedPhone||phone=="");
             var threadId = OpenThread(id, account);
-            if(changedPhone) Assistant.LinkPending(data,phone);
+            if(changedPhone && Assistant.LinkPending(data,phone)>0)
+                version=Int("SELECT version FROM ws_customer WHERE id=$p0",id);
             Event(threadId, "更新客户 · " + name, "助理 " + account);
             return new { id, threadId, version };
         }

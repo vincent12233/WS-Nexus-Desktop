@@ -9,6 +9,32 @@ public static partial class Assistant
     internal const string FillVerb="私聊批量补空";
     sealed record FillItem(int id,int customer,string name,string field,string account);
 
+    // All assistants matching this phone must finish suggesting before checking for conflicts.
+    // Require both parts of the original exchange to have been opted in and linked in this batch.
+    static void FillLinked(ModuleDb sql,int customer,int before)
+    {
+        var ids=sql.Rows("""
+            SELECT f.id FROM ws_message m CROSS JOIN as_fact f ON f.message=m.id
+            JOIN ws_thread t ON t.id=m.thread JOIN maintenance_account a ON a.code=t.account
+            JOIN as_pending p ON p.message=m.id JOIN as_pending q ON q.message=f.question
+            JOIN wa_fill_source answer ON answer.pending=p.id AND answer.generation=a.generation
+            JOIN wa_fill_source question ON question.pending=q.id AND question.generation=a.generation
+            WHERE t.customer=$p0 AND m.id>$p1 AND f.question>$p1 AND f.result IS NULL
+              AND answer.auto_fill=1 AND question.auto_fill=1
+            """,r=>r.GetInt32(0),customer,before);
+        if(ids.Count==0)return;
+        var facts=ReadFacts(sql,[..ids]);
+        var grants=FillPermissions(sql,facts);
+        var conflicts=FillConflicts(sql,facts);
+        var approved=facts.Where(f=>grants[f.thread].archive && !conflicts.Contains((f.customer,f.field)) &&
+            CheckCandidate(sql,f,grants[f.thread])=="" && !SensitivePair(f) && ExplicitPair(f.field,f.questionText,f.body))
+            .DistinctBy(f=>f.field).ToArray();
+        if(approved.Length==0)return;
+        int batch=NewFillBatch(sql,approved);
+        WriteFill(sql,batch,approved,false);
+        sql.Log("关联私聊后自动补空",$"批次 #{batch} · {approved.Length} 项");
+    }
+
     static object Fill(ModuleDb sql,JsonElement args)
     {
         var op=args.Text("op");

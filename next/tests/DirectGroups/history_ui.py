@@ -95,7 +95,11 @@ def exercise(context, home, runtime):
         private.reply(request, [f"较早私聊 {i}" for i in range(50)])
         expect(dialog).to_contain_text("本机新增 50 条")
         click("返回会话")
-        expect(person.get_by_label("未读 1", exact=True)).to_be_visible()
+        # The connected composer follows live arrivals at the bottom even when
+        # an older batch was committed after the latest incoming message.
+        expect(messages).to_contain_text("补收时的新私聊")
+        expect(draft).to_have_value("私聊草稿")
+        expect(person.locator("i[aria-label^=未读]")).to_have_count(0)
         click("查看补收的 50 条记录", chat)
         expect(messages.locator(".chat-anchor")).to_contain_text("较早私聊 0")
         click("从手机补收", chat)
@@ -106,9 +110,13 @@ def exercise(context, home, runtime):
         expect(messages).to_contain_text("现有私聊")
         expect(messages).not_to_contain_text("已取消记录")
         expect(draft).to_have_value("私聊草稿")
+        # Explicitly reading a historical anchor must not consume new arrivals.
+        private.private("查看历史时的新私聊")
         expect(person.get_by_label("未读 1", exact=True)).to_be_visible()
-        click("当前为历史上下文 · 返回最新消息", chat)
-        expect(messages).to_contain_text("补收时的新私聊")
+        expect(messages).not_to_contain_text("查看历史时的新私聊")
+        chat.get_by_role("button", name="有新消息 · 查看最新").click()
+        expect(messages).to_contain_text("查看历史时的新私聊")
+        expect(draft).to_have_value("私聊草稿")
         expect(person.locator("i[aria-label^=未读]")).to_have_count(0)
 
         for n, command in enumerate(pages(private, 3)):

@@ -18,7 +18,7 @@ const offline={
   FAILED:'会话连接失败，请在本机 WAHA 中检查登录状态。'
 }
 
-export function DeviceImport({row,go,close,refresh,notify}) {
+export function DeviceImport({row,go,close,refresh,notify,fromChat=false}) {
   const account=row.code
   const seat=seatRole(row.role)
   const label=roleName(row.role)
@@ -29,7 +29,7 @@ export function DeviceImport({row,go,close,refresh,notify}) {
   const [error,warn]=useState('')
   const [consent,allow]=useState(false)
   const [confirm,approve]=useState(false)
-  const [range,selectRange]=useState('single')
+  const [range,selectRange]=useState(fromChat?'all':'single')
   const [interval,frequency]=useState(0)
   const [peer,identify]=useState('')
   const [pair,permitPair]=useState(false)
@@ -39,6 +39,8 @@ export function DeviceImport({row,go,close,refresh,notify}) {
   const [send,setSend]=useState(false)
   const [sendFiles,setSendFiles]=useState(false)
   const [media,setMedia]=useState(false)
+  const [suggestFill,setSuggestFill]=useState(!seat)
+  const [fillWhenLinked,setFillWhenLinked]=useState(fromChat)
   const [operation,ask]=useState('')
   const direct=config?.transport==='device'
   const single=range==='single',follow=range==='customers',known=range==='known'||follow
@@ -65,7 +67,7 @@ export function DeviceImport({row,go,close,refresh,notify}) {
     call('device.info',access).then(info=>{
       if(!active)return
       setMe(info.phone)
-      keep(seat||info.transport==='device')
+      keep(fromChat||seat||info.transport==='device')
       configure(info.port?info:{...info,source:'default'})
       show({phase:'setup'})
     }).catch(e=>{if(active)fail(e)})
@@ -115,7 +117,7 @@ export function DeviceImport({row,go,close,refresh,notify}) {
         op.current=null
         changed()
         notify(seat?'正在读取群目录，请选择要接收的群聊':'助理 '+account+' 已开启后台接收，锁定后继续')
-        if(seat)leave('chat',{role:row.role})
+        if(seat||fromChat)leave('chat',{role:row.role,synced:fromChat})
         else leave()
         return
       }
@@ -175,11 +177,11 @@ export function DeviceImport({row,go,close,refresh,notify}) {
     const job=op.current
     if(!job||!confirm)return
     show({...progress,phase:'syncing'})
-    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,liveEvents,send,sendFiles:seat&&send&&sendFiles})
+    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,sendFiles:seat&&send&&sendFiles})
   }
   function reset(transport=config.transport){
     setLiveEvents(false)
-    ask('');setMedia(false);setSend(false);setSendFiles(false);keep(seat||direct);stop();selectRange('single');identify('');frequency(0);permitPair(false);warn('');allow(false);approve(false)
+    ask('');setMedia(false);setSend(false);setSendFiles(false);keep(fromChat||seat||direct);stop();selectRange(fromChat?'all':'single');identify('');frequency(0);permitPair(false);warn('');allow(false);approve(false)
     if(seat&&(direct||transport!==config.transport)){
       configure(null);show({phase:'loading'});setMethod({transport})
     }else show({phase:'setup'})
@@ -200,7 +202,7 @@ export function DeviceImport({row,go,close,refresh,notify}) {
     {single&&<label class="field">测试联系人号码<input value={peer} type="tel" autoComplete="off"
       placeholder="例如 +12025550123" maxLength={24} onInput={e=>{identify(e.currentTarget.value.replace(/[ ()-]/g,''));approve(false)}}/></label>}
     {direct&&<p class="mt-hint">所选私聊统一接收，包括已归档会话。实时来信计入未读，历史消息静默补收。{single?'单人模式不向手机请求完整历史。':!known&&'历史以手机实际返回为准。'}</p>}
-    {config?.media&&<label><input type="checkbox" checked={media} onChange={e=>{setMedia(e.currentTarget.checked);approve(false)}}/> 本次允许媒体附件（仅限已授权的客户）</label>}
+    {config?.media&&<label><input type="checkbox" checked={media} onChange={e=>{setMedia(e.currentTarget.checked);approve(false)}}/> 本次允许媒体附件（含范围内的待关联号码，关闭授权后保留已下载文件）</label>}
   </>
   const controls=phase==='setup' ? [...(direct&&config.remembered?['forget']:[]),...(seat?[]:['transport'])] :
     direct?[]:
@@ -247,7 +249,7 @@ export function DeviceImport({row,go,close,refresh,notify}) {
       {phase==='ready'&&!operation&&<>
         <p role="status">登录号码　<strong><bdi>{progress.phone}</bdi></strong>　·　{direct?'设备直连':config.source}</p>
         {seat?<p class="mt-hint">连接后可逐群选择是否接收附件。{direct?'接收未归档群的新消息，手动补收仅含文字。断线期间可能漏收。':'每 15 秒检查一次本机服务提供的记录。'}群成员不会自动加入客户主档。</p>:
-          direct?<p class="mt-hint">持续接收{single?peer+' 的私聊':follow?'客户中心当前及后续建档客户的私聊':known?'本次开始时助理 '+account+' 在本机已有的私聊':'全部可用私聊'}{media&&(single||known?'及已授权的实时附件':'，含已授权客户的实时附件和设备回传的历史附件')}。</p>:<>
+          direct?<p class="mt-hint">持续接收{single?peer+' 的私聊':follow?'客户中心当前及后续建档客户的私聊':known?'本次开始时助理 '+account+' 在本机已有的私聊':'全部可用私聊'}{media&&(single||known?'及已授权的实时附件':'，含授权范围内的实时附件和设备回传的历史附件')}。</p>:<>
           {picker}
           <label><input type="checkbox" checked={background} onChange={e=>{keep(e.currentTarget.checked);setLiveEvents(false);setSend(false);approve(false)}}/> 保持在线连接 · 切换页面或锁定后继续接收</label>
           <label class="field">接收频率<select value={String(interval)} onChange={e=>{frequency(Number(e.currentTarget.value));setLiveEvents(false);approve(false)}}>
@@ -259,9 +261,16 @@ export function DeviceImport({row,go,close,refresh,notify}) {
           <label><input type="checkbox" checked={liveEvents} onChange={e=>{setLiveEvents(e.currentTarget.checked);approve(false)}}/> 接收 WAHA 实时通知 · 有新消息时提前同步</label>
           {liveEvents&&<p class="mt-hint">通知可能包含整个账号的消息。按所选范围同步，不保存通知正文。{!seat&&'已核实的私聊表情会关联到原消息。'}断开后仍定时检查。</p>}
         </>}
+        {!seat&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);approve(false)}}/> 对照客户中心生成补档建议
+          <small>按完整号码匹配已有客户，从私聊问答提取建议，核对后补空。未匹配的消息留在待关联，不新建客户。</small>
+        </label>}
+        {!seat&&suggestFill&&!known&&<label><input type="checkbox" checked={fillWhenLinked}
+          onChange={e=>{setFillWhenLinked(e.currentTarget.checked);approve(false)}}/> 匹配后自动补空
+          <small>待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</small>
+        </label>}
         {background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 每条回复都要确认</label>}
         {seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
-        <p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}未匹配的消息留待核对。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。若需再次发送，请重新连接并授权。':'不会发送消息。'}</p>
+        <p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>
         <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>
@@ -315,13 +324,13 @@ export function DeviceImport({row,go,close,refresh,notify}) {
 }
 
 const historyStatus={
-  requested:'已请求手机历史',accepted:'手机已接受，等待返回',received:'收到手机历史批次',
-  retrying:'正在重试历史接收',empty:'手机没有返回这段历史',expired:'历史请求已过期',declined:'手机拒绝了历史请求',
+  recent:'最近 15 分钟内已请求过手机历史，未重复请求',requested:'已请求手机历史',accepted:'手机已接受，等待返回',received:'收到手机历史批次',
+  retrying:'正在重试历史接收',empty:'手机未返回可用私聊消息',expired:'历史请求已过期',declined:'手机拒绝了历史请求',
   unsupported:'手机不支持此历史请求','phone-offline':'手机离线，未能补收历史',timeout:'等待手机历史超时',
   error:'历史接收中断',busy:'手机正在同步，请稍后重试','directory-error':'目录同步遇到问题，请核对接收记录'
 }
 
-export function ActiveConnections({connections,go,notify}){
+export function ActiveConnections({connections,go,notify,inChat=false}){
   const [busy,working]=useState(false)
   const [retrying,review]=useState(null)
   const {rows,errors}=connections
@@ -377,7 +386,7 @@ export function ActiveConnections({connections,go,notify}){
           {personal&&<button class="link" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>}
           {canRetry&&!confirming&&<button class="link" disabled={busy} onClick={()=>review(r)}>重试历史</button>}
           {(waiting||retry)&&(!direct||!r.account)&&<button class="link" disabled={busy} onClick={()=>run(r,'now')}>立即同步</button>}
-          <button class="link" onClick={()=>r.account?go('chat',{role:r.role||'assistant',account:r.account}):go('groups',{sync:true})}>{r.account?'查看会话':'同步详情'}</button>
+          {!inChat&&<button class="link" onClick={()=>r.account?go('chat',{role:r.role||'assistant',account:r.account}):go('groups',{sync:true})}>{r.account?'查看会话':'同步详情'}</button>}
           <button class="btn" disabled={busy} onClick={()=>run(r,'stop')}>停止连接</button>
         </div>
         {confirming&&<div class="mt-actions sync-confirm">

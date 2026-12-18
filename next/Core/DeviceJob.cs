@@ -14,7 +14,8 @@ internal sealed partial class DeviceImport
         WahaClient.MessageStream? events;
         Dictionary<string,HashSet<string>>? changedChats;
         readonly DirectClient? direct;
-        readonly CancellationTokenSource cancel=new(),cancelSend=new();
+        readonly CancellationTokenSource cancel=new();
+        CancellationTokenSource cancelSend=new();
         readonly FileStream accountLease;
         readonly FileStream? sessionLease;
         readonly int port;
@@ -35,7 +36,7 @@ internal sealed partial class DeviceImport
         (long Local,long Other) customerVersion;
         int interval,rounds,added,retries;
         string lastComplete="";
-        bool receiveMedia,send,sendFiles,recovering;
+        bool receiveMedia,send,sendFiles,recovering,suggestFill;
         readonly bool includeArchived;
         int archivedReceived;
         string lastHistory="",lastLive="";
@@ -47,6 +48,8 @@ internal sealed partial class DeviceImport
         public bool Committed {get;set;}
         public bool Background {get;private set;}
         public bool Direct=>direct!=null;
+        public bool SuggestFill=>suggestFill;
+        public bool FillWhenLinked {get;private set;}
         int wahaApproval;
         public int ApprovalVersion=>direct?.ApprovalVersion??wahaApproval;
         bool LiveWake=>phase=="waiting" && events?.Pending==true;
@@ -197,6 +200,8 @@ internal sealed partial class DeviceImport
             interval=minutes*60;
             if(background && direct==null && interval==0)interval=contact==null?15:5;
             if(!background && (direct!=null||args.Flag("send"))) throw new InvalidOperationException("请先确认保持在线连接。");
+            suggestFill=!access.IsSeat && args.Flag("suggestFill");
+            FillWhenLinked=suggestFill && !existing && !follow && args.Flag("fillWhenLinked");
             send=args.Flag("send");
             sendFiles=args.Flag("sendFiles");
             if(sendFiles && (!access.IsSeat || !send))throw Changed();
@@ -219,6 +224,7 @@ internal sealed partial class DeviceImport
                         "助理 "+Account+(contact!=null?" · 指定一位联系人":followCustomers?" · 跟随客户中心":known!=null?" · 仅本机已有私聊":" · 全部可用私聊"))+
                     (background?" · 锁定后继续后台接收":interval==0?" · 单次":$" · 每 {minutes} 分钟")+
                     (includeArchived?" · 含已归档私聊":"")+(receiveMedia?" · 允许媒体":"")+(send?" · 允许逐条确认发送":"")+
+                    (suggestFill?" · 对照客户中心生成补档建议":"")+(FillWhenLinked?" · 关联后自动补空":"")+
                     (live?" · WAHA 实时通知":"")+(sendFiles?" · 允许发送群附件":""));
                 tx.Commit();
             }
@@ -658,6 +664,7 @@ internal sealed partial class DeviceImport
                     JOIN ws_thread t ON t.id=m.thread AND t.account=p.account
                     WHERE p.account=$p0 AND p.phone=$p1 AND p.external=$p2
                     """,Account,chat.Phone,preserve);
+            int beforeMessages=suggestFill?(int)sql.Id("SELECT max(id) FROM ws_message"):0;
             var count=new int[3];
             int archived=0,incremental=0;
             var saved=new List<string>();
@@ -679,9 +686,9 @@ internal sealed partial class DeviceImport
                 // A second in-flight copy or a replay after reconnect can lose the caption.
                 // A replay of an already stored file may advance its receipt, never replace it.
                 bool replay=client?.SavedFile(message.Id)==true || message.Attachment!=null && sql.Id("""
-                    SELECT 1 FROM as_pending p JOIN as_meta a ON a.message=p.message
+                    SELECT 1 FROM as_pending p LEFT JOIN as_meta a ON a.message=p.message
                     WHERE p.account=$p0 AND p.phone=$p1 AND p.external=$p2 AND p.outgoing=$p3
-                      AND a.attachment IS NOT NULL
+                      AND (a.attachment IS NOT NULL OR EXISTS(SELECT 1 FROM wa_waiting_media WHERE pending=p.id))
                     """,Account,chat.Phone,external,message.FromMe)==1;
                 if(message.ReceiptOnly || replay)
                 {
@@ -706,7 +713,8 @@ internal sealed partial class DeviceImport
                 // A single device page can mix archived history with new messages from the same person.
                 bool fromArchive=direct==null?chat.Archived==true:message.Archived;
                 bool live=direct==null?Background&&message.At>startedAt:message.Notify;
-                var result=Assistant.ReceiveDevice(sql,Account,chat.Phone,external,stamp,WithEarlyReceipts(message),fromArchive,live);
+                var result=Assistant.ReceiveDevice(sql,Account,chat.Phone,external,stamp,WithEarlyReceipts(message),fromArchive,live,
+                    fillGeneration:suggestFill?access.Generation:null,fillWhenLinked:FillWhenLinked);
                 if(message.Change=="edit")ApplyChange(sql,chat.Phone,external,message);
                 ObserveOriginal(sql,chat.Phone,external,message);
                 if(result!=0)
@@ -718,6 +726,7 @@ internal sealed partial class DeviceImport
                 count[result]++;
                 if(message.Id==edge && result==0)boundary=message.At;
             }
+            if(suggestFill && count[2]>0)Assistant.SuggestReceived(sql,Account,chat.Phone,beforeMessages);
             if(keepLast>0 && count[2]>0)
                 sql.Exec("UPDATE ws_thread SET last_message=$p0 WHERE id=(SELECT thread FROM ws_message WHERE id=$p0) AND last_message<>$p0",keepLast);
             // Several messages can share the cursor's second and span multiple pages.
@@ -767,6 +776,21 @@ internal sealed partial class DeviceImport
                 r=>r.GetString(0),access.Account,peer,bare,rest,rest.Replace("@c.us_","@s.whatsapp.net_",StringComparison.Ordinal));
         }
 
+        public void EnableSend(SqliteConnection db,JsonElement args)
+        {
+            if(!args.Flag("confirm") || args.Text("account",30)!=Account || args.Text("phone",24)!=Phone ||
+                args.Int("approval",-1)!=ApprovalVersion || Role!="assistant" || send || Sending!=null)
+                throw new InvalidOperationException("请重新核对当前助理连接并确认发送授权。");
+            CheckPeer(db,args.Text("peer",24),false);
+            new ModuleDb(db).Log("授权逐条发送","助理 "+Account+" · 当前在线连接");
+            if(cancelSend.IsCancellationRequested)
+            {
+                cancelSend.Dispose();
+                cancelSend=new();
+            }
+            send=true;
+        }
+
         public void CheckPeer(SqliteConnection db,string peer,bool outgoing)
         {
             CheckAccess(db);
@@ -775,7 +799,7 @@ internal sealed partial class DeviceImport
             if(direct?.ArchiveWaiting==true)throw new InvalidOperationException("设备仍在核对归档状态，请稍后再试。");
             if(!ValidPhone(peer)||peer==phone || !Allowed(new ModuleDb(db),peer))
                 throw new InvalidOperationException("请核对客户完整号码、排除名单及当前连接范围。");
-            if(outgoing && !send)throw new InvalidOperationException("当前连接只允许接收。请重新连接并勾选允许逐条发送。");
+            if(outgoing && !send)throw new InvalidOperationException("当前连接只允许接收。请在会话中点击「在线发送」并确认授权。");
         }
 
         public CancellationToken ContactToken(bool photo)

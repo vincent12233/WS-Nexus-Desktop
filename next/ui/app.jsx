@@ -294,7 +294,11 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     let background=false,checking=false,interaction=0
     let watchDevices=!demo&&!trial,deviceVersion='0/0',sweepRevision=0
     const devicesChanged=()=>{watchDevices=true;poll(true)}
-    const touch=()=>{idle=Date.now();interaction++}
+    const touch=event=>{
+      idle=Date.now()
+      if((event?.type==='input'||event?.type==='keydown')&&event.target.matches?.('textarea[data-chat-draft]'))return
+      interaction++
+    }
     const resize=()=>{setWide(window.innerWidth>920);setDrawer(false)}
     window.addEventListener('resize',resize)
     const tick=async()=>{

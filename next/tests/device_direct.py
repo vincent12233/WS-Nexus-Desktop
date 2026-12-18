@@ -47,7 +47,7 @@ for await (const line of createInterface({input:process.stdin})) {
         if(q.historyMedia!==settings || !q.directory || !q.automatic || !q.discover)process.exit(1)
         if(settings){
             emit('private-media-offer',{phone,key:'FILE',token:'replay',history:true})
-            emit('private-media-offer',{phone:'+12025550124',key:'SKIP',token:'unlinked',history:true})
+            emit('private-media-offer',{phone:'+12025550124',key:'FILE',token:'unlinked',history:true})
             emit('private-media-offer',{phone,key:'HISTORY',token:'previous',history:true})
             emit('private-media-error',{phone,reason:'busy'})
             continue
@@ -62,6 +62,18 @@ for await (const line of createInterface({input:process.stdin})) {
         emit('private-media-offer',{phone,token:'test',key:'FILE'})
         emit('private-media-offer',{phone:'+12025550124',token:'denied',key:'BAD'})
     }else if(q.action==='media-fetch' && q.allow){
+        if(q.token==='unlinked'){
+            const phone='+12025550124'
+            const file={phone,key:'FILE',history:true,at:at-2,outgoing:false,caption:'pending photo',
+                  mime:'text/plain',name:'incoming.txt',data:'aGk='}
+            emit('private-media',file)
+            emit('private-media',{...file,caption:'',data:'bm8='})
+            emit('desktop-change',{connectionId,phone,id:'FILE',at,change:'edit',body:'incorrect',outgoing:false})
+            emit('private-media',{...file,key:'REVOKED'})
+            emit('desktop-change',{connectionId,phone,id:'REVOKED',at,change:'revoke',outgoing:false})
+            emit('private-media',{...file,key:'REVOKED'})
+            continue
+        }
         if(q.token==='previous'){
             emit('private-media',{phone,key:'HISTORY',history:true,at:at-1,outgoing:false,caption:'old clip',notify:true,
                   mime:'video/mp4',name:'old.mp4',data:'AAAAGGZ0eXBpc29t'})
@@ -190,6 +202,23 @@ def check(call, mode):
     until(lambda: any(r['body'] == 'old clip' for r in call('assistant.pending', account='A', all=True)['rows']))
     assert call('device.list')['rows'][0]['mediaIssues'] == 1
     assert not call('workspace.snapshot')['contacts'][0]['unreadMessages']
+    assert call('workspace.snapshot')['customerCount'] == 1
+    pending = call('assistant.pending', account='A', phone=OTHER)['rows']
+    assert sorted(r['body'] for r in pending) == sorted(['pending photo', '[消息已撤回]', 'new contact'])
+    photo, = [r for r in pending if r['filename']]
+    revoked = next(r for r in pending if r['body'] == '[消息已撤回]')
+    assert not photo['canQuote'] and not revoked['canQuote']
+    proof = dict(account='A', phone=OTHER, id=photo['id'])
+    assert call('assistant.waitingFile', **proof) == dict(filename='incoming.txt', data='aGk=')
+    for wrong in (dict(account='B'), dict(phone=CONTACT), dict(id=revoked['id'])):
+        call('assistant.waitingFile', **(proof | wrong), expect_error='变化')
+    capture.group_customer(call, '匹配的原客户', OTHER)
+    call('assistant.waitingFile', **proof, expect_error='变化')
+    assert call('assistant.pending', account='A', phone=OTHER)['total'] == 0
+    thread = next(row['threadId'] for row in call('workspace.snapshot')['contacts'] if row['phone']==OTHER)
+    file, = call('assistant.history', threadId=thread, kind='file')['rows']
+    assert file['filename']=='incoming.txt' and file['text']=='pending photo'
+    assert call('assistant.file', threadId=thread, id=file['id'])['data']=='aGk='
     call('device.stop', ticket=ticket)
     call('device.forget', **access, confirm=True)
     assert not call('device.info', **access)['remembered']

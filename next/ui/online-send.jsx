@@ -1,20 +1,69 @@
-import { useState } from 'preact/hooks'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { FileUp, Send } from './icons.js'
 import { Modal } from './modules.jsx'
 import { call } from './api.js'
 
 // Only the explicit confirmation issues send.start. A poll can never submit another message.
-export async function sendOnce({proof,preview},verified) {
-  const {account}=proof
+async function begin({proof,preview},verified) {
   const args={...proof,operation:preview.operation,confirm:true}
   if(preview.unconfirmedAt)return call('send.resolve',{...args,verified})
-  const start=await call(preview.change?'send.changeStart':'send.start',args)
+  return call(preview.change?'send.changeStart':'send.start',args)
+}
+
+async function follow(account,start) {
   let status=start
   while(status.phase==='sending'){
     await new Promise(resolve=>setTimeout(resolve,220))
     status=await call('send.poll',{account,ticket:start.ticket})
   }
   return status
+}
+
+export async function sendOnce(item,verified) {
+  return follow(item.proof.account,await begin(item,verified))
+}
+
+// Keep the receipt watcher in the inbox, independent of the selected conversation.
+// Only routing identifiers survive a switch. The bridge owns delivery and draft clearing.
+export function useReplyTransfers({refresh,notify},quotes) {
+  const [pending,setPending]=useState([])
+  const alive=useRef(true)
+  useLayoutEffect(()=>()=>{alive.current=false},[])
+  async function submit(item) {
+    const {threadId,account,customerId}=item.proof
+    const name=item.proof.waiting?'待关联号码 · 尾号 '+item.proof.phone.slice(-4):item.preview.name
+    const start=await begin(item)
+    const transfer={threadId,account,customerId,phone:item.proof.phone}
+    if(!alive.current)return
+    setPending(list=>[...list,transfer])
+    follow(account,start).catch(e=>({error:e.message})).then(result=>{
+      if(!alive.current)return
+      const sent=result.phase==='sent'
+      if(sent)quotes.delete(threadId)
+      setPending(list=>list.filter(t=>t!==transfer))
+      const outcome=sent?'已提交给平台，送达和已读以回执为准。':
+        result.phase==='failed'?'未发出，草稿已保留。':'发送结果未确认，请先在手机核对，勿重复发送。'
+      notify('助理 '+account+' · '+name+'，'+outcome+(result.error||''))
+      refresh().catch(e=>notify(e.message))
+    })
+  }
+  return {pending,submit}
+}
+
+export function EnableReplies({connection,busy,close,submit}) {
+  const [checked,setChecked]=useState(false)
+  return <Modal title="开启在线回复" close={()=>{if(!busy)close()}}>
+    <div class="as-form chat-handoff">
+      <p>助理 {connection.account} · <bdi>{connection.phone}</bdi> 会继续接收消息。授权适用于本次连接范围内的私聊，包括待关联号码，锁定或断开后失效。</p>
+      <p>草稿会保留，每条消息发送前仍需确认。</p>
+      <label><input type="checkbox" checked={checked} disabled={busy}
+        onChange={e=>setChecked(e.currentTarget.checked)}/>允许本次连接逐条发送</label>
+      <div class="form-actions">
+        <button class="btn" disabled={busy} onClick={close}>返回会话</button>
+        <button class="btn primary" disabled={busy||!checked} onClick={submit}>开启在线回复</button>
+      </div>
+    </div>
+  </Modal>
 }
 
 export function OnlineSend({item,busy,close,manage,submit}) {

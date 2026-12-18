@@ -283,6 +283,9 @@ public static partial class Maintenance
                 binding=excluded.binding,nickname=excluded.nickname,generation=excluded.generation,transport=excluded.transport,
                 revision=excluded.revision,stamp=excluded.stamp
             """,code,role,enabled,scope,binding,generation,transport,revision+1,Stamp,nickname);
+        // The first binding of a local assistant explicitly confirms ownership of its history.
+        if(operation=="bind" && known && role=="assistant")
+            sql.Exec("UPDATE wa_waiting_draft SET generation=$p1 WHERE account=$p0 AND generation=0",code,generation);
         if (!enabled || scope=="none" || operation=="bind" && known) StopReceiving(sql,code);
         else if (role=="assistant" && operation is "resume" or "scope") Assistant.Relink(sql,code);
         Log(sql,code,verb,$"{(code==""?"监控号":code)} · 第 {generation} 代 · {(enabled && scope=="all"?"接收开放":"停止接收")}");
@@ -673,6 +676,7 @@ public static partial class Maintenance
         "seat_media" => 9,
         "wa_change" => 10,
         "wa_incoming" or "wa_reaction" => 11,
+        "wa_waiting_draft" or "wa_waiting_delivery" or "wa_waiting_block" or "wa_waiting_copy" or "wa_waiting_unread" or "wa_waiting_media" or "wa_fill_source" => 12,
         _ => 1
     };
 
@@ -790,12 +794,14 @@ public static partial class Maintenance
             DELETE FROM auto_file;
             DELETE FROM wa_identity;
             UPDATE wa_delivery SET phase='unknown' WHERE phase='sending';
+            UPDATE wa_waiting_delivery SET phase='unknown' WHERE phase='sending';
             UPDATE seat_delivery SET phase='unknown' WHERE phase='sending';
             UPDATE seat_link SET edge='',full_at=0;
             """,Stamp);
         StopReceiving(sql,null);
         if (portable) sql.Exec("""
             DELETE FROM wa_sync;
+            UPDATE wa_fill_source SET auto_fill=0 WHERE auto_fill<>0;
             UPDATE auto_batch SET folder='',digest=iif(digest GLOB 'path/*','local-path/'||id,digest);
             """);
     }
@@ -823,7 +829,8 @@ public static partial class Maintenance
         entries=sql.Id("SELECT count(*) FROM ws_entry"),
         tasks=sql.Id("SELECT count(*) FROM ws_task"),
         draftCopies=sql.Id("PRAGMA user_version")>=4 ? sql.Id("SELECT count(*) FROM ws_recovered_draft") : 0,
-        draftFiles=sql.Id("PRAGMA user_version")>=3 ? sql.Id("SELECT count(*) FROM as_draft_file") : 0,
+        draftFiles=(sql.Id("PRAGMA user_version")>=3 ? sql.Id("SELECT count(*) FROM as_draft_file") : 0) +
+            (sql.Id("PRAGMA user_version")>=12 ? sql.Id("SELECT count(*) FROM wa_waiting_draft WHERE attachment IS NOT NULL")+sql.Id("SELECT count(*) FROM wa_waiting_copy") : 0),
         duplicates=sql.Id("PRAGMA user_version")>=3 ? sql.Id("SELECT count(*) FROM crm_duplicate") : 0,
         registry=sql.Id("SELECT count(*) FROM registry_rows")
     };

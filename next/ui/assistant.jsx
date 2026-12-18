@@ -379,6 +379,15 @@ function ArchiveCoverage({account,setAccount,accounts,retry,review,...props}) {
   </section>
 }
 
+export async function scanConversation(scope,stop) {
+  let added=0,scanned=0,after=0
+  do {
+    const r=await ask('analyze',{...scope,after})
+    added+=r.added;scanned+=r.scanned;after=r.after
+  } while(after&&!stop.current)
+  return '已检查 '+scanned+' 条来信，新增 '+added+' 项待核对'
+}
+
 export function Enrich(props) {
   const {active,notify,go,refresh,target,openChat,factCount}=props
   const [tab,setTab]=useState('facts')
@@ -404,13 +413,9 @@ export function Enrich(props) {
   },[offset,data?.total])
   async function scan() {
     setScanning(true);stop.current=false
-    let added=0,scanned=0,after=0
     try {
-      do {
-        const r=await ask('analyze',{threadId,account,after})
-        added+=r.added;scanned+=r.scanned;after=r.after
-      } while(after&&!stop.current)
-      await refresh();notify('已检查 '+scanned+' 条来信，新增 '+added+' 项待核对')
+      const message=await scanConversation({threadId,account},stop)
+      await refresh();notify(message)
     } catch(e) {notify(e.message)} finally {setScanning(false)}
   }
   function review(row,done) {

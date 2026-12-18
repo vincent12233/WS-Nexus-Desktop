@@ -604,7 +604,7 @@ function AccountRows(props) {
       <button class="btn" onClick={()=>props.go('enrich',{tab:'import'})}>导入私聊</button>
       <button class="btn primary" disabled={busy} onClick={()=>show({operation:'bind',defaultRole:filters.role})}><UserPlus/>新增账号</button>
     </div>
-    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。可选择手机直连或本机 WAHA。发送须逐条确认。锁定后仅保留已开启的后台接收，再次发送需重新连接授权。完全退出应用后断开。'}</p>
+    <p class="mt-hint">{props.demo||trial?'示例工作区不连接设备。':'普通助理接收私聊，客服和 VIP 逐群授权，监控号单独同步群组。可选择手机直连或本机 WAHA。发送须逐条确认。锁定后仅保留已开启的后台接收，助理可在客户会话内重新授权发送，客服和 VIP 需重新连接授权。完全退出应用后断开。'}</p>
     {!props.demo&&!trial&&<ActiveConnections {...props}/>}
     {problem}
     <Grid data={{rows:filtered}} headers={['编号与绑定','用途','状态','接收范围','操作']} empty="没有符合条件的账号"

@@ -22,7 +22,20 @@ export default function makeSocket(config){
     const people=[{jid:owner},{jid:peer,type:'admin'}].map(attrs=>({tag:'participant',attrs}));
     const mark=state=>process.stdout.write('MOCK '+state+'\\n');
     ws.on('CB:ib,,dirty',node=>mark('dirty-'+node.content[0].attrs.type));
-    ws.on('CB:ib,,offline_preview',()=>mark('offline-request'));
+    ws.on('CB:ib,,offline_preview',node=>{
+        mark('offline-request');
+        if(!node.bootstrap)return;
+        const me='12025550199@s.whatsapp.net',outside='12025550103@s.whatsapp.net';
+        const text=(id,remoteJid=peer)=>({key:{remoteJid,id,fromMe:false},messageTimestamp:1730000000,message:{conversation:id}});
+        if(process.env.MOCK_PREVIEW==='key' && !config.shouldIgnoreJid(me))ev.emit('creds.update',{myAppStateKeyId:'granted'});
+        if(!config.shouldIgnoreJid(me) && config.shouldSyncHistoryMessage({syncType:3})){
+            ev.emit('messaging-history.set',{syncType:3,chats:[],messages:[text('initial')]});
+        }
+        for(const from of [peer,outside])if(!config.shouldIgnoreJid(from)){
+            ev.emit('messages.upsert',{type:'append',messages:[text('offline-'+from,from)]});
+        }
+        setImmediate(()=>mark('drained'));
+    });
     ws.on('CB:receipt',({attrs:{from,id}})=>{
         if(!config.shouldIgnoreJid(from))ev.emit('messages.update',[{key:{remoteJid:from,id,fromMe:true},update:{status:2}}]);
     });
@@ -31,8 +44,9 @@ export default function makeSocket(config){
         ev.emit('messages.upsert',{type:offline?'append':'notify',messages:[{
             key:{remoteJid:from,id,participant:peer,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
     });
-    let release,delayRoster,history,attempt=0,announce=false;
+    let release,delayRoster,history,attempt=0,announce=false,failDirectory=false;
     function trigger(event){
+        if(event==='fail-directory'){failDirectory=true;mark(event);return;}
         if(event==='backlog'){
             ws.emit('CB:ib,,offline_preview',{});
             ws.emit('CB:message',{attrs:{from:jid,id:'early',offline:true}});
@@ -154,7 +168,10 @@ export default function makeSocket(config){
         setImmediate(()=>mark(config.shouldIgnoreJid(jid)?'ignored':'enabled'));
     }
     process.on('message',trigger);
-    setImmediate(()=>ev.emit('connection.update',{connection:'open'}));
+    setImmediate(()=>{
+        if(process.env.MOCK_PREVIEW)ws.emit('CB:ib,,offline_preview',{bootstrap:true});
+        ev.emit('connection.update',{connection:'open'});
+    });
     return {ev,ws,end(){},signalRepository:{lidMapping:{getLIDForPN:async()=>'33@lid',
         getPNForLID:async jid=>{
             if(jid==='33@lid')return peer;
@@ -163,7 +180,7 @@ export default function makeSocket(config){
             if(jid==='34@lid')return '12025550102@s.whatsapp.net';
             mark('waiting-lid');await new Promise(r=>{release=r});
         }}},
-    async resyncAppState(){},
+    async resyncAppState(){if(failDirectory)throw Error('directory unavailable');},
     async readMessages(keys){
         mark('read '+JSON.stringify(keys));
         if(keys[0].id==='reject')throw Error('read failed');
@@ -191,6 +208,7 @@ export default function makeSocket(config){
     },async query(node){
         if(node.attrs.xmlns==='w:sync:app:state'){
             mark('archive-query');
+            if(process.env.MOCK_PREVIEW==='key' && !config.auth.creds.myAppStateKeyId)return {attrs:{type:'error'}};
             await new Promise(r=>{release=r});
             return {attrs:{type:'result'},content:[{tag:'sync',content:[{tag:'collection',attrs:{name:'regular_low',version:'0'}}]}]};
         }
@@ -262,15 +280,16 @@ const mocks={
     '@whiskeysockets/baileys':socketModule,
     '@whiskeysockets/baileys/lib/Socket/socket.js':socketModule,
     '@whiskeysockets/baileys/lib/Utils/chat-utils.js':"export const extractSyncdPatches=async()=>({regular_low:{patches:[]}}),newLTHashState=()=>({version:0});",
-    './auth.mjs':"export const inboxIdentity=me=>me.id,openAuth=()=>{const creds={me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(){},historyRequested:()=>0,state:{creds},save(change){Object.assign(creds,change)}}}",
+    './auth.mjs':"export const inboxIdentity=me=>me.id,openAuth=()=>{let last=0;const creds={me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(at){last=at},historyRequested:()=>last,state:{creds},save(change){Object.assign(creds,change)}}}",
     pino:'export default ()=>({})',qrcode:'export default {}'
 };
 const hook="import {registerHooks} from 'node:module';const mocks="+JSON.stringify(mocks)+
     ";registerHooks({resolve(id,ctx,next){return Object.hasOwn(mocks,id)?{url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}:next(id,ctx)}})";
 const jid='123456789@g.us',token='a'.repeat(32);
-async function run(t,groupChat,monitorActions=false){
+async function run(t,groupChat,monitorActions=false,preview=false){
     const processArgs=['--import','data:text/javascript,'+encodeURIComponent(hook),fileURLToPath(new URL('./login.mjs',import.meta.url))];
-    const child=spawn(process.execPath,processArgs,{stdio:['pipe','pipe','ignore','ipc']});
+    const child=spawn(process.execPath,processArgs,{stdio:['pipe','pipe','ignore','ipc'],
+        env:{...process.env,MOCK_PREVIEW:preview||''}});
     t.after(()=>child.kill());
     const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
     let connectionId,sequence=0;
@@ -308,8 +327,11 @@ async function run(t,groupChat,monitorActions=false){
     const identity=await until('online');
     if(privateMode){
         await until('archive-query');
-        child.send('proceed');
-        await until('archive-ready');
+        if(preview==='key')await until('archive-wait');
+        else{
+            child.send('proceed');
+            await until('archive-ready');
+        }
     }else{
         await directory();
         assert.deepEqual(calls,['directory-query']);
@@ -707,6 +729,38 @@ test('a first customer message checks a stale list without blocking known peers 
     assert(!calls.includes('sync-attempt') && !calls.includes('requested'));
 });
 
+for(const scope of ['known','single','all'])test('first private login holds the offline preview until '+scope+' approval',{timeout:5000},async t=>{
+    const {until,write,simulate,calls,packets,identity}=await run(t,'private',false,true);
+    const phone='+12025550101',peer=phone.slice(1)+'@s.whatsapp.net';
+    assert.ok(!calls.includes('offline-request'));
+    // A socket replacement before approval invalidates the preview and the original UI grant.
+    simulate('reconnect');await until('online');await until('archive-query');
+    simulate('proceed');await until('archive-ready');
+    write({...allPrivate,connectionId:identity.connectionId});
+    write({action:'media-setting',enabled:true});
+    write(readBook);await until('desktop-book');
+    assert.ok(!calls.includes('offline-request'));
+    assert.deepEqual(archiveRows(packets),[]);
+    const grant=scope==='all'?allPrivate:scope==='single'?{action:'add',phone}:{action:'sync-settings',known:[phone]};
+    write(grant);await until('drained');
+    assert.equal(calls.filter(x=>x==='offline-request').length,1);
+    const rows=archiveRows(packets).map(x=>x.key).sort();
+    assert.deepEqual(rows,scope==='all'?['initial','offline-'+peer,'offline-12025550103@s.whatsapp.net']:['offline-'+peer]);
+});
+
+test('first private login checks the archive again when the phone sends its app-state key',{timeout:5000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private',false,'key');
+    write({...allPrivate,initialSync:true});
+    await until('drained');
+    assert.equal(calls.filter(x=>x==='archive-query').length,2);
+    assert.deepEqual(archiveRows(packets),[]);
+    simulate('proceed');await until('archive-ready');
+    await until('private-batch');
+    simulate({upsert:[]});await until('flushed');
+    assert.deepEqual(archiveRows(packets).map(x=>x.key).sort(),[
+        'initial','offline-12025550101@s.whatsapp.net','offline-12025550103@s.whatsapp.net']);
+});
+
 for(const scope of ['known','customers','single','all'])test('private reconnect renews '+scope+' before append and notify',{timeout:10000},async t=>{
     const {until,write,simulate,packets,calls}=await run(t,'private');
     const phone='+12025550101',from=phone.slice(1)+'@s.whatsapp.net';
@@ -823,7 +877,7 @@ test('archived private conversations isolate media, text, stale sockets and othe
     simulate({syncType:3,messages:[...delayed,edit]});
     await until('waiting-lid');
     write(allPrivate);write({...allPrivate,includeArchived:true});write(readBook);await until('desktop-book');
-    simulate('proceed');await until('private-sync');
+    simulate('proceed');simulate({syncType:3});await until('flushed');
     assert.equal(archiveRows(packets).length,4);
     assert.ok(!packets.some(p=>p.state==='desktop-change'));
     simulate({syncType:3,messages:[edit]});await until('flushed');
@@ -869,6 +923,62 @@ test('one archived private conversation only admits text for its selected number
     assert.deepEqual(archiveRows(packets).map(r=>[r.key,r.archived]),[['now',true]]);
     assert.ok(!calls.includes('requested') && !calls.includes('sync-attempt'));
     assert.ok(!packets.some(p=>p.state==='private-media-offer'));
+});
+
+test('first approved desktop login requests history without waiting for bootstrap',{timeout:5000},async t=>{
+    const {until,write,calls,simulate}=await run(t,'private');
+    assert.ok(!calls.includes('sync-attempt'));
+    write({...allPrivate,initialSync:true});
+    assert.equal((await until('private-sync')).result,'requested');
+    await until('sync-attempt');
+    simulate({syncType:6,progress:100,peerDataRequestSessionId:'session1'});
+    assert.equal((await until('private-sync')).result,'empty');
+    simulate('advance-clock');await until('advanced');
+    write({...allPrivate,initialSync:true});
+    assert.equal((await until('private-sync')).result,'recent');
+    write(readBook);await until('desktop-book');
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
+});
+
+test('directory-only and filtered pages leave the request pending until its own final page',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    const peer='12025550101@s.whatsapp.net';
+    const message=(id,remoteJid=peer)=>({key:{remoteJid,id,fromMe:false},messageTimestamp:1730000000,
+        message:{conversation:id}});
+    const updates=()=>packets.filter(p=>p.state==='private-sync').map(p=>p.result);
+    const page=async event=>{simulate(event);await until('flushed');};
+    simulate('fail-directory');await until('fail-directory');
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await page({syncType:3,chats:[{id:peer}],progress:100});
+    assert.ok(packets.some(p=>p.people?.length));
+    const first={syncType:6,peerDataRequestSessionId:'session1'};
+    await page({...first,progress:50,messages:[message('room',jid)]});
+    await page({upsert:[message('live')]});
+    assert.deepEqual(updates(),['requested']);
+    assert.deepEqual(archiveRows(packets).map(r=>[r.key,r.notify]),[['live',true]]);
+    await page({...first,progress:100,chats:[{id:peer}],messages:[
+        message('another-room',jid),{...message('unapproved'),message:{imageMessage:{fileLength:32}}}
+    ]});
+    assert.deepEqual(updates(),['requested','empty']);
+    simulate('advance-clock');await until('advanced');
+    write({action:'desktop-retry-sync'});await until('sync-attempt');
+    const second={syncType:6,peerDataRequestSessionId:'session2'};
+    await page({...second,progress:40,messages:[message('history')]});
+    await page({...second,progress:100,chats:[{id:peer}]});
+    assert.deepEqual(updates(),['requested','empty','requested','received']);
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['live','history']);
+});
+
+test('a history page containing only authorized private media counts as received',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    write({action:'media-setting',enabled:true});
+    write({...allPrivate,initialSync:true,historyMedia:true});await until('sync-attempt');
+    const photo={key:{id:'photo',remoteJid:'12025550101@s.whatsapp.net',fromMe:false},
+        messageTimestamp:1730000000,message:{imageMessage:{fileLength:32}}};
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:100,messages:[photo,photo]});
+    await until('flushed');
+    assert.deepEqual(packets.filter(p=>p.state==='private-media-offer').map(p=>p.key),['photo']);
+    assert.deepEqual(packets.filter(p=>p.state==='private-sync').map(p=>p.result),['requested','received']);
 });
 
 test('desktop retry respects active connection, timeout ownership, cooldown and confirmed empty response',{timeout:10000},async t=>{
@@ -935,6 +1045,7 @@ test('a same-socket LID update recovers live and historical messages without wid
     assert.deepEqual(received(),[]);
     assert.deepEqual(archiveRows(packets),[]);
     await send({alias});
+    assert.deepEqual(packets.filter(p=>p.state==='private-sync').map(p=>p.result),['received']);
     assert.deepEqual(received(),[['late','+12025550102',3]]);
     assert.deepEqual(edits(),[['now','+12025550102','revised']]);
     const rows=archiveRows(packets);

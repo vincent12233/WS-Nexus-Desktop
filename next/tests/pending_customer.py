@@ -1,4 +1,4 @@
-"""Read-only private conversations and automatic group-based linking in an offline browser and a disposable encrypted workspace."""
+"""Private drafts and automatic group-based linking in an offline browser and a disposable encrypted workspace."""
 import shutil
 from tempfile import TemporaryDirectory
 
@@ -90,8 +90,18 @@ def check(context, home, peer):
         rows.filter(has_text="仅答复助理 B").click()
         expect(thread).to_contain_text("仅答复助理 B")
         expect(thread).not_to_contain_text("仅答复助理 A")
-        expect(chat.locator(".chat-waiting")).to_contain_text("只读")
+        editor = chat.locator(".compose").get_by_label("回复草稿", exact=True)
+        expect(editor).to_be_editable()
         expect(chat.get_by_role("button", name="填写客户资料")).to_have_count(0)
+        # Assistants sharing a peer must keep separate drafts, including after linkage.
+        editor.fill("草稿 B")
+        expect(chat.get_by_role("button", name="在线发送", exact=True)).to_be_disabled()
+        rows.filter(has_text="助理 A").click()
+        expect(thread).to_contain_text("仅答复助理 A")
+        expect(editor).to_have_value("")
+        editor.fill("草稿 A")
+        rows.filter(has_text="助理 B").click()
+        expect(editor).to_have_value("草稿 B")
         if shots:
             page.screenshot(path=shots/"pending-customer.png")
 
@@ -101,8 +111,9 @@ def check(context, home, peer):
         expect(rows).to_have_count(0)
         click("进群")
         expect(rows).to_have_count(2)
-        rows.filter(has_text="仅答复助理 B").click()
+        rows.filter(has_text="助理 B").click()
         expect(chat.locator(".chat-center .chat-bar h2")).to_have_text("双方客户")
+        expect(editor).to_have_value("草稿 B")
         expect(thread).to_contain_text("仅答复助理 B")
         expect(thread).not_to_contain_text("仅答复助理 A")
         click("未进群")
@@ -149,6 +160,7 @@ def verify(call, registry):
         assert not record["canRegister"] and record["waiting"] == 0
         assert messages(call, code, SHARED)["duplicate"] == 2
         thread = call("workspace.thread", threadId=record["threadId"])
+        assert thread["draft"] == "草稿 " + code
         assert [(m["text"], m["outgoing"]) for m in thread["messages"]] == [
             (f"助理 {code} 的问题", True), (f"仅答复助理 {code}", False)]
     merged = call("assistant.coverage", query=TRASH)["rows"]
@@ -168,4 +180,4 @@ if __name__ == "__main__":
                 browser.close()
         with workspace(home) as call:
             verify(call, registry)
-        print("Group and CRM filing, read-only private chats, authorization and identity isolation passed.")
+        print("Group and CRM filing, private draft isolation, authorization and identity isolation passed.")

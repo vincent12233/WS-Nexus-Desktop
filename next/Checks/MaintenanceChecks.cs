@@ -32,6 +32,7 @@ public static class MaintenanceChecks
         """,account)==1,"合成同步进度");
 
     internal static string PreviousSchema(int version) =>
+        (version<12 ? "DROP TABLE wa_waiting_copy; DROP TABLE wa_waiting_unread; DROP TABLE wa_waiting_draft; DROP TABLE wa_waiting_delivery; DROP TABLE wa_waiting_media; DROP TABLE wa_fill_source;" : "") +
         (version<11 ? "DROP TABLE wa_reaction; DROP TABLE wa_incoming;" : "") +
         (version<10 ? "DROP TABLE wa_change;" : "") +
         (version<9 ? "DROP TABLE seat_media;" : "") +
@@ -47,6 +48,28 @@ public static class MaintenanceChecks
         (version<4 ? "DROP TABLE ws_recovered_draft; DROP TABLE auto_failed_packet; DROP TABLE auto_receipt; DROP TABLE maintenance_upgrade;" : "") +
         (version<3 ? "DROP TABLE as_draft_file; DROP TABLE crm_duplicate;" : "") +
         $"PRAGMA user_version={version};";
+
+    static void AddWaiting(ModuleDb sql,string account) => sql.Exec("""
+        INSERT INTO as_pending(id,account,phone,external,stamp,outgoing,body,archived)
+            VALUES(11,$p0,'+12025550166','wa:document','2025-01-02 12:15',0,'[附件]',0),
+                  (12,$p0,'+12025550166','wa:answer','2025-01-02 12:16',0,'教师',0);
+        INSERT INTO wa_waiting_unread(pending) VALUES(11);
+        INSERT INTO wa_waiting_media(pending,filename,attachment) VALUES(11,'received.txt',X'4869');
+        INSERT INTO wa_fill_source(pending,generation,auto_fill) VALUES(12,1,1);
+        INSERT INTO wa_waiting_draft(account,peer,generation,body,token,filename,attachment)
+            VALUES($p0,'+12025550166',1,'未发回复','test','reply.txt',X'4F4B');
+        INSERT INTO wa_waiting_delivery(operation,account,peer,generation,digest,phase)
+            VALUES('waiting-op',$p0,'+12025550166',1,'waiting-digest','sending');
+        """,account);
+
+    static bool WaitingRestored(ModuleDb sql,bool portable) => sql.Id("""
+        SELECT count(*) FROM wa_waiting_draft d JOIN wa_waiting_delivery r USING(account,peer,generation)
+        WHERE d.body='未发回复' AND d.token='test' AND d.filename='reply.txt' AND d.attachment=X'4F4B'
+          AND r.operation='waiting-op' AND r.digest='waiting-digest' AND r.phase='unknown'
+          AND EXISTS (SELECT 1 FROM wa_waiting_unread WHERE pending=11)
+          AND EXISTS (SELECT 1 FROM wa_waiting_media WHERE pending=11 AND filename='received.txt' AND attachment=X'4869')
+          AND EXISTS (SELECT 1 FROM wa_fill_source WHERE pending=12 AND generation=1 AND auto_fill=$p0)
+        """,!portable)==1;
 
     static void AddSeat(SqliteConnection db)
     {
@@ -311,6 +334,8 @@ public static class MaintenanceChecks
                 sql.Id("SELECT count(*) FROM ws_recency WHERE thread=1 AND stamp='' AND message=0")==1 &&
                 sql.Id("SELECT count(*) FROM wa_pending_ack")==0 && sql.Id("SELECT count(*) FROM wa_change")==0 &&
                 sql.Id("SELECT count(*) FROM wa_incoming")==0 && sql.Id("SELECT count(*) FROM wa_reaction")==0 &&
+                sql.Id("SELECT count(*) FROM wa_waiting_draft")==0 && sql.Id("SELECT count(*) FROM wa_waiting_delivery")==0 &&
+                sql.Id("SELECT count(*) FROM wa_waiting_media")==0 && sql.Id("SELECT count(*) FROM wa_fill_source")==0 &&
                 Equals(sql.Scalar("SELECT name FROM ws_customer"),"旧客户"),"恢复旧版本后沿用新版结构");
             Restore(fallback);
             Ensure(Original() && SeatRestored(sql),"旧版本恢复可回退");
@@ -446,6 +471,7 @@ public static class MaintenanceChecks
                 """);
             AddIdentity(view,"encrypted-marker-verify");
             AddProgress(view,"encrypted-marker-verify");
+            AddWaiting(view,"encrypted-marker-verify");
             AddSeat(source);
             static bool Isolated(ModuleDb db)=>db.Id("""
                 SELECT (SELECT count(*) FROM maintenance_account WHERE enabled<>0 OR scope<>'none')+
@@ -454,11 +480,13 @@ public static class MaintenanceChecks
                     (SELECT background FROM auto_config)+(SELECT count(*) FROM as_auth WHERE archive+model+media<>0)+
                     (SELECT count(*) FROM as_request WHERE status='待接入')+(SELECT count(*) FROM wa_identity)+
                     (SELECT count(*) FROM wa_sync)+(SELECT count(*) FROM wa_delivery WHERE phase='sending')
-                """)==0 && SeatRestored(db);
+                """)==0 && SeatRestored(db) && WaitingRestored(db,portable:true);
             var package=Run(source,"export",new{password});
             Ensure(!Isolated(view) && view.Id("SELECT count(*) FROM auto_file")==1 &&
                 view.Id("SELECT count(*) FROM wa_identity")==1 && view.Id("SELECT count(*) FROM wa_sync")==1 &&
                 view.Id("SELECT count(*) FROM seat_delivery WHERE phase='sending'")==1 &&
+                view.Id("SELECT count(*) FROM wa_waiting_delivery WHERE phase='sending'")==1 &&
+                view.Id("SELECT auto_fill FROM wa_fill_source WHERE pending=12")==1 &&
                 view.Id("SELECT full_at FROM seat_link WHERE edge='old-edge'")==1710000001,
                 "导出不改变原库授权、设备归属、接收目录和同步进度");
             string data=package.GetProperty("data").GetString()!,digest=package.GetProperty("digest").GetString()!;
@@ -480,6 +508,8 @@ public static class MaintenanceChecks
                     UPDATE as_request SET status='待接入';
                     UPDATE seat_link SET edge='other-device',full_at=1710000001;
                     UPDATE seat_delivery SET phase='sending' WHERE operation='pending';
+                    UPDATE wa_waiting_delivery SET phase='sending' WHERE operation='waiting-op';
+                    UPDATE wa_fill_source SET auto_fill=1 WHERE pending=12;
                     """);
                 AddIdentity(exported,"encrypted-marker-verify");
                 AddProgress(exported,"encrypted-marker-verify");
@@ -564,6 +594,7 @@ public static class MaintenanceChecks
                 var sql=new ModuleDb(db);
                 AddIdentity(sql,"A");
                 AddProgress(sql,"A");
+                AddWaiting(sql,"A");
                 AddSeat(db);
                 sql.Exec("""
                     INSERT INTO as_pending(id,account,phone,external,stamp,outgoing,body,archived)
@@ -578,6 +609,7 @@ public static class MaintenanceChecks
             Command("session.lock");
             Command("maintenance.resetPreview",new{password="wrong-pass"},true);
             var plan=Command("maintenance.resetPreview",new{password});
+            Ensure(plan.GetProperty("counts").Int("draftFiles")==1,"待关联附件草稿计入清空预览");
             var origin=plan.GetProperty("origin");
             var preview=plan.GetProperty("preview");
             const string confirm="清空当前资料库";
@@ -602,6 +634,8 @@ public static class MaintenanceChecks
                 Ensure(new ModuleDb(db).Id("""
                     SELECT (SELECT count(*) FROM wa_identity)+(SELECT count(*) FROM wa_sync)+
                         (SELECT count(*) FROM wa_incoming)+(SELECT count(*) FROM wa_reaction)+
+                        (SELECT count(*) FROM wa_waiting_copy)+(SELECT count(*) FROM wa_waiting_unread)+(SELECT count(*) FROM wa_waiting_draft)+(SELECT count(*) FROM wa_waiting_delivery)+
+                        (SELECT count(*) FROM wa_waiting_media)+(SELECT count(*) FROM wa_fill_source)+
                         (SELECT count(*) FROM seat_link)+(SELECT count(*) FROM seat_seen)+(SELECT count(*) FROM seat_delivery)
                     """)==0,
                     "清空后不保留设备归属和同步进度");
@@ -623,7 +657,10 @@ public static class MaintenanceChecks
                 var sql=new ModuleDb(db);
                 Ensure(SeatRestored(sql) && sql.Id("SELECT count(*) FROM wa_reaction JOIN wa_incoming USING(pending)")==1,
                     "清空前副本可恢复历史群资料和在线回应");
-                sql.Exec("DELETE FROM as_pending WHERE id=1");
+                Ensure(WaitingRestored(sql,portable:false),"恢复待关联草稿、附件与补档设置，挂起未确认发送");
+                sql.Exec("DELETE FROM as_pending WHERE id IN (1,11,12)");
+                Ensure(sql.Id("SELECT count(*) FROM wa_waiting_media")==0 && sql.Id("SELECT count(*) FROM wa_fill_source")==0,
+                    "删除原件时清理待关联附件和补档来源");
                 Ensure(sql.Id("SELECT count(*) FROM wa_reaction")==0 && sql.Id("SELECT count(*) FROM wa_incoming")==0,
                     "删除原件时清理关联来源和在线回应");
             }

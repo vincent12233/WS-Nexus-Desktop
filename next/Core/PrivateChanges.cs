@@ -38,7 +38,8 @@ internal sealed partial class DeviceImport
             var row=sql.Rows("""
                 SELECT p.id,p.outgoing,coalesce(p.message,0),coalesce(m.thread,0),CASE WHEN p.message IS NULL THEN p.phone ELSE coalesce(c.phone,'') END,
                     coalesce(v.kind,''),coalesce(v.changed_at,0),coalesce(v.preserved,0),
-                    EXISTS(SELECT 1 FROM as_meta WHERE message=p.message AND attachment IS NOT NULL),
+                    EXISTS(SELECT 1 FROM as_meta WHERE message=p.message AND attachment IS NOT NULL)
+                    OR EXISTS(SELECT 1 FROM wa_waiting_media WHERE pending=p.id),
                     EXISTS(SELECT 1 FROM wa_delivery WHERE message=p.message AND phase='observed' AND ack BETWEEN 1 AND 4)
                 FROM as_pending p LEFT JOIN ws_message m ON m.id=p.message AND m.outgoing=p.outgoing
                 LEFT JOIN ws_thread t ON t.id=m.thread AND t.account=p.account
@@ -60,7 +61,10 @@ internal sealed partial class DeviceImport
                 INSERT INTO wa_change(pending,kind,changed_at,preserved) VALUES($p0,$p1,$p2,$p3)
                 ON CONFLICT(pending) DO UPDATE SET kind=$p1,changed_at=$p2,preserved=$p3
                 """,row.pending,change.Change,change.ChangedAt,preserve);
-            if(change.Change=="revoke")sql.Exec("DELETE FROM wa_reaction WHERE pending=$p0",row.pending);
+            if(change.Change=="revoke")sql.Exec("""
+                DELETE FROM wa_reaction WHERE pending=$p0;
+                DELETE FROM wa_waiting_media WHERE pending=$p0;
+                """,row.pending);
             if(change.FromMe || change.Change=="revoke")sql.Exec("""
                 DELETE FROM wa_delivery WHERE account=$p0 AND peer=$p1 AND digest GLOB $p2 AND phase IN ('sending','unknown')
                     AND ($p3='revoke' OR operation GLOB 'edit:*')

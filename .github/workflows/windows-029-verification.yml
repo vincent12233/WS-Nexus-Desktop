@@ -71,27 +71,57 @@ jobs:
               New-WindowsSetup $compiler $app $exe '0.2.29' $env:SOURCE
               Assert-InstallerPayload (Resolve-ReleaseTool '' '7z.exe' @("$env:ProgramFiles/7-Zip/7z.exe")) $exe $app $env:QA
               Write-Host "::notice::NSIS and ZIP payload match"
-            # Only click fixed buttons in the test application's own dialog on this disposable machine.
+              # Only dispatch to a known button in this installer process's own dialog.
               Add-Type -TypeDefinition @'
           using System;
+          using System.Text;
           using System.Runtime.InteropServices;
           public static class TestDialog {
+              delegate bool EnumProc(IntPtr window, IntPtr state);
+              [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc fn, IntPtr state);
+              [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr dialog);
+              [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr dialog, out int processId);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int length);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int length);
               [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+              [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr button);
               [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
-              public static bool Click(IntPtr dialog, int id) {
-                  var button = GetDlgItem(dialog, id);
-                  return button != IntPtr.Zero && PostMessageW(button, 0xf5, IntPtr.Zero, IntPtr.Zero);
+              public static bool Click(int pid, string title, int id) {
+                  bool sent = false;
+                  EnumWindows((h, unused) => {
+                      int owner;
+                      GetWindowThreadProcessId(h, out owner);
+                      if (owner != pid || !IsWindowVisible(h)) return true;
+                      var text = new StringBuilder(128);
+                      GetClassName(h, text, 128);
+                      if (text.ToString() != "#32770") return true;
+                      GetWindowText(h, text, 128);
+                      if (text.ToString() != title) return true;
+                      var button = GetDlgItem(h, id);
+                      if (button == IntPtr.Zero || !IsWindowEnabled(button)) return true;
+                      sent = PostMessageW(h, 0x111, (IntPtr)id, button);
+                      return !sent;
+                  }, IntPtr.Zero);
+                  return sent;
               }
           }
           '@
               function Confirm-TestDialog($child, $title, $id) {
-                  $until = [datetime]::UtcNow.AddSeconds($(if ($id -eq 6) { 25 } else { 165 }))
+                  $until = [datetime]::UtcNow.AddSeconds($(if ($id -eq 6) { 30 } else { 160 }))
+                  $i=0
                   while ([datetime]::UtcNow -lt $until -and !$child.HasExited) {
                       $child.Refresh()
-                      if ($child.MainWindowTitle -ceq $title -and [TestDialog]::Click($child.MainWindowHandle, $id)) { return }
+                      if ([TestDialog]::Click($child.Id, $title, $id)) {
+                          Write-Host "::notice::$phase acknowledged dialog button $id"
+                          return
+                      }
+                      if (++$i -in 12,70) {
+                          $count = @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue).Count
+                          Write-Host "::notice::$phase title $($child.MainWindowTitle), slots $count, link $(Test-Path $link), registry $(Test-Path $reg)"
+                      }
                       Start-Sleep -Milliseconds 300
                   }
-                  throw "Missing dialog $title ($id) handle $($child.MainWindowHandle) title $($child.MainWindowTitle) exit $($child.HasExited)"
+                  throw "Missing dialog $title ($id) title $($child.MainWindowTitle) exit $($child.HasExited), link $(Test-Path $link) registry $(Test-Path $reg)"
               }
               $phase = 'run NSIS'
               $setup = Start-Process $exe -PassThru
@@ -105,6 +135,7 @@ jobs:
               if (!$child -or (Get-FileHash $child.Path).Hash -ne (Get-FileHash "$app/Nexus.Windows.exe").Hash) { throw 'Unexpected installer child' }
               $phase = 'confirm NSIS installation'
               Confirm-TestDialog $child 'WS Nexus · 安装或升级' 6
+              Start-Sleep -Milliseconds 600
               $phase = 'installation result'
               Confirm-TestDialog $child 'WS Nexus · 安装或升级' 1
               if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0 -or !$child.HasExited -or $child.ExitCode -ne 0) { throw 'Setup failed' }

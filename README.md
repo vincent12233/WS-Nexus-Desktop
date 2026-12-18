@@ -22,9 +22,19 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 Get-ChildItem -File | Where-Object Name -Match '^WS-Nexus-[0-9]+[.][0-9]+[.][0-9]+-Windows-x64-Setup[.]exe$' | Get-FileHash -Algorithm SHA256
 ```
 
-本版通过 GitHub 手动安装。安装器和核心程序使用项目自签名证书，附有 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，无需导入证书。[最新发布说明](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)
+v0.2.28 通过 GitHub 手动安装。安装器和核心程序使用项目自签名证书，附有 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，无需导入证书。[最新发布说明](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest)
 
 本次未提供应用内更新或 Mac 安装包。[macOS 源码与打包说明](next/Mac/README.md)
+
+## Code signing policy
+
+[Windows 代码签名政策](docs/CODE_SIGNING.md) · [隐私政策 / Privacy policy](docs/PRIVACY.md)
+
+计划在 SignPath Foundation 批准后为新的 Windows 正式版签名。v0.2.27 和 v0.2.28 未使用基金会证书。请对照各版说明核验安装器。
+
+## 许可证
+
+WS Nexus 项目自有源代码按 [MIT 许可证](LICENSE) 提供。第三方代码、运行库、字体、图片和图标沿用各自的许可和版权声明。参见 [Fluent 图标](Assets/Fluent-System-Icons-LICENSE.txt)、[界面组件](next/ui/third-party.txt)、依赖包的许可证及安装目录中的 `Notices`、`Device/LICENSES.txt` 和 `Device/NODE-LICENSE.txt`。项目名称、标识和截图中的素材不因本次代码授权而另行授予商标或素材使用权。
 
 ## 常用入口
 

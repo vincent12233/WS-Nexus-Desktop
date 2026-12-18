@@ -72,7 +72,9 @@ function Assert-LocalUpgradeFiles([string]$Folder,[string]$Version,[string]$Dige
     if ((Get-Item -LiteralPath $index).Length -gt 2MB) { throw '已安装的文件清单过大。' }
     $signed = 'Nexus.Windows.exe','Nexus.Windows.dll','Nexus.Core.dll','Nexus.Uninstall.exe'
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($line in [IO.File]::ReadLines($index)) {
+    # Close the bounded manifest before validation. Early throws inside a PowerShell
+    # foreach can otherwise leave a lazy ReadLines iterator holding a Windows file lock.
+    foreach ($line in [IO.File]::ReadAllLines($index)) {
         if ($line -cnotmatch '\A([A-F0-9]{64})  (.+)\z') { throw '安装清单格式不符。' }
         $hash = $Matches[1]
         $name = $Matches[2].Replace('\','/')
@@ -89,7 +91,7 @@ function Assert-LocalUpgradeFiles([string]$Folder,[string]$Version,[string]$Dige
     foreach ($name in $signed + @('WebView2Loader.dll','e_sqlcipher.dll','Device/login.mjs','Device/node.exe','Device/LICENSES.txt','Device/NODE-LICENSE.txt')) {
         if (!$seen.Contains($name)) { throw "当前安装的文件清单缺少 $name" }
     }
-    foreach ($file in [IO.Directory]::EnumerateFiles($Folder)) {
+    foreach ($file in [IO.Directory]::GetFiles($Folder)) {
         if ([IO.Path]::GetExtension($file) -in '.exe','.dll' -and !$seen.Contains([IO.Path]::GetFileName($file))) {
             throw '安装目录中存在未列入清单的程序文件。'
         }

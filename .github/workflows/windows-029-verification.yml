@@ -97,7 +97,14 @@ jobs:
                       if (text.ToString() != "#32770") return true;
                       GetWindowText(h, text, 128);
                       if (text.ToString() != title) return true;
-                      var button = GetDlgItem(h, id);
+                      // Windows permits closing an MB_OK message box with its title bar.
+                  // The caller has first checked the resulting shortcut and registration.
+                  if (id == 1) {
+                      if (GetDlgItem(h, 6) != IntPtr.Zero || GetDlgItem(h, 7) != IntPtr.Zero) return true;
+                      sent = PostMessageW(h, 0x10, IntPtr.Zero, IntPtr.Zero);
+                      return !sent;
+                  }
+                  var button = GetDlgItem(h, id);
                       if (button == IntPtr.Zero || !IsWindowEnabled(button)) return true;
                       sent = PostMessageW(h, 0x111, (IntPtr)id, button);
                       return !sent;
@@ -111,7 +118,10 @@ jobs:
                   $i=0
                   while ([datetime]::UtcNow -lt $until -and !$child.HasExited) {
                       $child.Refresh()
-                      if ([TestDialog]::Click($child.Id, $title, $id)) {
+                      $state = if ($id -eq 6) { $true }
+                               elseif ($title -ceq '卸载 WS Nexus') { !(Test-Path $link) -and !(Test-Path $reg) -and !(Test-Path $target) }
+                               else { (Test-Path $link) -and (Test-Path $reg) }
+                      if ($state -and [TestDialog]::Click($child.Id, $title, $id)) {
                           Write-Host "::notice::$phase acknowledged dialog button $id"
                           return
                       }
@@ -133,12 +143,13 @@ jobs:
                   if ($info) { $child = Get-Process -Id $info.ProcessId }
               }
               if (!$child -or (Get-FileHash $child.Path).Hash -ne (Get-FileHash "$app/Nexus.Windows.exe").Hash) { throw 'Unexpected installer child' }
+              $null = $child.Handle
               $phase = 'confirm NSIS installation'
               Confirm-TestDialog $child 'WS Nexus · 安装或升级' 6
               Start-Sleep -Milliseconds 600
               $phase = 'installation result'
               Confirm-TestDialog $child 'WS Nexus · 安装或升级' 1
-              if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0 -or !$child.HasExited -or $child.ExitCode -ne 0) { throw 'Setup failed' }
+              if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0 -or !$child.HasExited -or $child.ExitCode -ne 0) { throw "Setup exit $($setup.ExitCode), app exit $($child.ExitCode)" }
               $phase = 'validate Start menu shortcut and installed files'
               $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
               $target = $shortcut.TargetPath

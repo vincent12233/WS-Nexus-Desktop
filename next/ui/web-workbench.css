@@ -14,6 +14,8 @@
 .wa-current { display:flex; align-items:center; gap:8px; color:var(--body); margin-left:10px; white-space:nowrap }
 .wa-current b { margin-left:6px; max-width:310px; overflow:hidden; text-overflow:ellipsis; color:var(--ink) }
 .wa-sync { margin-left:auto }
+.wa-open-all:disabled { color:var(--quiet) }
+.wa-switch small { font-size:12px; color:var(--quiet) }
 .wa-bar .connected { color:var(--success); background:color-mix(in srgb,var(--success) 7%,var(--paper)); border-color:transparent }
 .wa-sync small { font-weight:600; font-size:12px }
 .wa-body { position:relative; display:flex; min-width:0; min-height:0; overflow:hidden }
@@ -35,6 +37,7 @@
 .wa-presence { grid-column:1/-1; gap:4px; flex-wrap:wrap }
 .wa-presence small:last-child { display:inline-flex; align-items:center; gap:4px }
 .wa-presence small:last-child:before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor }
+.wa-presence .wa-running { color:var(--accent) }
 .wa-presence .wa-online { color:var(--success) }
 .wa-tools { width:68px; flex-shrink:0; display:flex; flex-direction:column; gap:6px; padding:8px 4px; overflow:auto; border-left:1px solid var(--rule) }
 .wa-tools button { flex-direction:column; gap:5px; padding:10px 0; color:var(--body); font-size:12px }

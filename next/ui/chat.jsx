@@ -2139,7 +2139,7 @@ export function Chat(props) {
     if(account)props.go('chat',{role:'assistant',account,synced:true})
   }
   return <div class="wa-shell" data-web={web}>
-    {props.active&&!web&&<WebSwitch open={enter}/>}
+    {props.active&&!web&&<WebSwitch open={enter} count={props.webSessions.count}/>}
     {enabled&&<WebWorkbench {...props} initial={lastWeb.current} remember={code=>lastWeb.current=code} back={back}/>}
     <ChatInbox {...props} active={props.active&&!web}/>
   </div>

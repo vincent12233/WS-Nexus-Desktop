@@ -10,7 +10,11 @@ internal sealed partial class DesktopApp
     async Task WebEventAsync(string view,string state)
     {
         try { await OpenTargetAsync(JsonSerializer.Serialize(new {view,state}),"nexus-wa-status"); }
-        catch (Exception) { webChat?.Hide(); }
+        catch (Exception)
+        {
+            // A transient failure delivering UI events cannot own a browser's lifetime.
+            if(state=="layout")webChat?.Hide();
+        }
     }
 
     // Runs on the same serialized queue as workspace calls. The remote control
@@ -48,7 +52,7 @@ internal sealed partial class DesktopApp
             using var result=JsonDocument.Parse(reply);
             if(result.RootElement.TryGetProperty("result",out _))
             {
-                if(webChat.Account==code)webChat.Close(notify:true);
+                webChat.CloseAccount(code);
                 if(key!=null)
                 {
                     try { webChat.Forget(key); }
@@ -66,7 +70,7 @@ internal sealed partial class DesktopApp
         if(!WebChatPolicy.IsView(view))return Reject("网页版窗口已变化，请重新打开。");
         if(action=="web.close")
         {
-            if(webChat.View==view)webChat.Close();
+            webChat.CloseView(view);
             return Ok(new {ok=true});
         }
         try
@@ -82,33 +86,31 @@ internal sealed partial class DesktopApp
                 webChat.Forget(key);
                 return Ok(new {ok=true});
             }
-            // When minimized to the tray the trusted WebView may keep polling.
-            // Visibility changes trigger a fresh placement on restore.
-            if(!window.AppWindow.IsVisible)
-                return Ok(new {hidden=true,reopen=action=="web.open"});
+            // Opening and placement are separate. A background start must never
+            // cover a different chat, a dialog or a workspace restored from the tray.
             if(action=="web.open")
             {
-                if(WebChatPolicy.Bounds(args,browser.ActualWidth,browser.ActualHeight)==null)
-                    return Ok(new {placed=false,reopen=true});
-                webChat.Open(account,key,view);
+                webChat.Open(account,key,view,()=>session!.WebProfile(token,account,generation)==key);
+                return Ok(new {ok=true});
             }
+            if(!window.AppWindow.IsVisible)return Ok(new {hidden=true});
             if(!webChat.Matches(key,view))return Reject("网页版已关闭，请重新打开。");
             if(action=="web.number")
             {
                 string phone;
-                try { phone=await webChat.CandidateAsync(); }
+                try { phone=await webChat.CandidateAsync(view); }
                 catch (Exception) { phone=""; }
                 if(!Allowed() || !webChat.Matches(key,view))return Reject("助理已切换，请重新核对。");
                 return Ok(new {phone});
             }
             // A hide can overtake a database check. A stale layout must never
             // show the remote control over a confirmation or a lock screen.
-            bool placed=window.AppWindow.IsVisible && layout==webChat.LayoutVersion && webChat.Place(args);
+            bool placed=window.AppWindow.IsVisible && layout==webChat.LayoutVersion && webChat.Place(view,args);
             return Ok(new {ok=true,placed});
         }
         catch(Exception)
         {
-            if(webChat.View==view)webChat.Close();
+            webChat.CloseView(view,notify:true);
             return Reject(action=="web.forget"?"网页登录未能清除，请在手机上检查关联设备。":
                 "无法打开网页版，请检查助理绑定、接收权限和本机浏览器配置。");
         }

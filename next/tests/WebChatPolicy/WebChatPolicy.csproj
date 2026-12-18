@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Windows/WebChatPolicy.cs" Link="WebChatPolicy.cs" />
+    <Compile Include="../../Windows/WebChatSessions.cs" Link="WebChatSessions.cs" />
   </ItemGroup>
 </Project>

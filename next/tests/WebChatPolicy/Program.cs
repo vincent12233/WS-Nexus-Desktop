@@ -70,4 +70,33 @@ foreach (var json in new[] {
 Check(Bounds(Box(), 0, 0) == null && Bounds(Box(), double.NaN, 600) == null &&
       Bounds(Box(), 1100, double.PositiveInfinity) == null, "Invalid host size");
 Check(Bounds(Box(), 1200, 600) == null, "Stale viewport after resize");
+var hidden = new List<string>();
+var disposed = new List<string>();
+var tabs = new Nexus.Windows.WebChatSessions<string>(hidden.Add, disposed.Add);
+bool authorized = true;
+var first = tabs.Add("A", "profile-a", "a", "page A", () => authorized);
+first.Loaded = true;
+Check(tabs.Select(first) && tabs.Interactive(first), "First tab ready");
+var second = tabs.Add("B", "profile-b", "b", "page B", () => true);
+Check(tabs.Visible == first && !tabs.Interactive(second), "Background open never takes focus");
+Check(tabs.Select(second) && !tabs.Interactive(second), "Loading page cannot request permissions");
+second.Loaded = true;
+Check(tabs.Interactive(second) && !tabs.Interactive(first) && hidden.SequenceEqual(["page A"]), "Switch isolates controls");
+tabs.Hide();
+Check(tabs.Visible == null && tabs.Count == 2 && disposed.Count == 0, "Hide retains both");
+Check(tabs.Select(first) && tabs.Interactive(first) && tabs.Matches("profile-b","b"), "Reuse original pages");
+foreach (var (account, key, duplicate) in new[] { ("A", "other", "c"), ("C", "profile-b", "c"), ("C", "other", "b") })
+{
+    try { tabs.Add(account,key,duplicate,"wrong",()=>true); throw new Exception("Duplicate tab accepted"); }
+    catch (InvalidOperationException) { }
+}
+Check(tabs.Select(second) && !tabs.Matches("profile-b","a"), "Reject cross-account access");
+authorized = false;
+foreach (var site in tabs.Snapshot().Where(s => !s.Authorized())) tabs.Remove(site);
+Check(tabs.Interactive(second) && disposed.SequenceEqual(["page A"]), "Revocation in background");
+var replacement = tabs.Add("A","profile-a","new-a","new A",()=>true);
+tabs.Remove(first);
+Check(!tabs.Select(first) && tabs.Live(replacement) && tabs.Interactive(second), "Ignore stale callbacks");
+foreach (var site in tabs.Snapshot()) tabs.Remove(site);
+Check(tabs.Visible == null && tabs.Count == 0 && disposed.Count == 3, "Lock closes all");
 Console.WriteLine($"Web chat policy passed {count} offline checks.");

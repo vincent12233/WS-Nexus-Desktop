@@ -1,7 +1,8 @@
-import { useLayoutEffect, useState } from 'preact/hooks'
+import { useLayoutEffect, useReducer, useState } from 'preact/hooks'
+import { createWebSessions } from './web-sessions.js'
 import { call } from './api.js'
 
-// Only the offline workbench knows this bridge. The second, native WebView2
+// Only the offline workbench knows this bridge. Each native WebView2
 // gets no app session or JavaScript API. Its URL comes exclusively from WinUI.
 export function hideWeb() {
   window.chrome?.webview?.postMessage('nexus-web-hide')
@@ -21,21 +22,33 @@ function placement(node) {
   return {x,y,width,height,viewportWidth:innerWidth,viewportHeight:innerHeight}
 }
 
-// Each mount has an unguessable identity. Late replies from a previous account
-// cannot activate, resize or close this one.
-export function useWebChannel(host, identity) {
-  const [status,setStatus]=useState({state:'idle'})
+export function useWebSessions(enabled) {
+  const [,render]=useReducer(n=>n+1,0)
+  const [sessions]=useState(()=>createWebSessions(call,render))
   useLayoutEffect(()=>{
-    if (!identity) {setStatus({state:'idle'});return}
-    const {view}=identity
-    let disposed=false,started=false,previous='',frame,timer,retries=0,placing=false,redraw=false
-    const update=(state,error='')=>{if (!disposed) setStatus({state,error,view})}
-    update('loading')
-    const fail=error=>{
-      if (disposed)return
-      stop()
-      setStatus({state:'failed',error,view})
+    if(!enabled)return
+    const changed=({detail})=>{if(detail)sessions.status(detail)}
+    window.addEventListener('nexus-wa-status',changed)
+    window.addEventListener('nexus-lock',sessions.lock)
+    return ()=>{
+      window.removeEventListener('nexus-wa-status',changed)
+      window.removeEventListener('nexus-lock',sessions.lock)
+      sessions.lock()
     }
+  },[enabled])
+  return sessions
+}
+
+// This effect owns only the visible rectangle. Switching accounts, opening a
+// modal or leaving the module hides it without terminating the browser.
+export function useWebChannel(host, identity) {
+  const [problem,setProblem]=useState(null)
+  useLayoutEffect(()=>{
+    setProblem(null)
+    if(!identity)return
+    const {view}=identity
+    let disposed=false,previous='',frame,retries=0,placing=false,redraw=false
+    const fail=error=>{if(!disposed)setProblem({view,error})}
     function hide(){
       if (!previous)return
       previous=''
@@ -50,14 +63,11 @@ export function useWebChannel(host, identity) {
       if (placing) {redraw=true;return}
       placing=true
       previous=next
-      const op=started?'web.place':'web.open'
-      started=true
-      call(op,{...identity,rect}).then(result=>{
+      call('web.place',{...identity,rect}).then(result=>{
         if (disposed)return
-        if (result.reopen)started=false
         if (result.hidden){previous='';return}
         if (next!==previous)return
-        if (result.placed!==false)retries=0
+        if (result.placed!==false){retries=0;setProblem(null)}
         else if (++retries<=3)redraw=true
         else fail('无法显示网页，请调整窗口大小后重新打开。后台采集不受影响。')
       }).finally(()=>{
@@ -65,20 +75,29 @@ export function useWebChannel(host, identity) {
         if(redraw){redraw=false;schedule(true)}
       }).catch(e=>fail(e.message))
     }
+    let forced=false
     function schedule(force=false) {
       if (disposed)return
-      cancelAnimationFrame(frame)
-      frame=requestAnimationFrame(()=>place(force))
+      // A subsequent DOM mutation must not cancel a forced retry after WinUI
+      // deferred the first placement while measuring the window.
+      forced ||= force
+      if(frame!=null)return
+      frame=requestAnimationFrame(()=>{
+        frame=null
+        const retry=forced
+        forced=false
+        place(retry)
+      })
     }
     const resize=()=>{hide();schedule(true)}
     const check=()=>{if(!placement(host.current))hide();else schedule()}
     const changed=({detail})=>{
-      if(disposed || detail?.view!==view)return
+      if(disposed || !detail)return
+      if(detail.state==='layout' && !detail.view){resize();return}
+      if(detail.view!==view)return
       if(detail.state==='activity')window.dispatchEvent(new Event('nexus-web-activity'))
       if(detail.state==='layout')resize()
-      if(detail.state==='ready'){clearTimeout(timer);update('ready');schedule(true)}
-      if(detail.state==='failed'||detail.state==='closed')fail(detail.state==='closed'?
-        '助理授权已变化，请重新选择账号。':'网页版无法加载，请检查网络和 WebView2 运行环境。后台采集独立运行。')
+      if(detail.state==='ready')schedule(true)
     }
     const size=new ResizeObserver(check)
     size.observe(host.current)
@@ -89,17 +108,12 @@ export function useWebChannel(host, identity) {
     window.addEventListener('scroll',check,true)
     window.addEventListener('nexus-wa-status',changed)
     window.addEventListener('nexus-lock',stop)
-    timer=setTimeout(()=>update('slow'),30000)
-    // Revalidate the binding even if another window changed the workspace.
-    const verify=setInterval(()=>place(true),10000)
     schedule()
     function stop(){
       if(disposed)return
       disposed=true
       size.disconnect()
       overlay.disconnect()
-      clearInterval(verify)
-      clearTimeout(timer)
       cancelAnimationFrame(frame)
       document.removeEventListener('visibilitychange',resize)
       window.removeEventListener('resize',resize)
@@ -107,9 +121,8 @@ export function useWebChannel(host, identity) {
       window.removeEventListener('nexus-wa-status',changed)
       window.removeEventListener('nexus-lock',stop)
       hide()
-      if(started)call('web.close',{view}).catch(()=>{})
     }
     return stop
   },[identity])
-  return status.view===identity?.view?status:{state:identity?'loading':'idle'}
+  return problem && identity?.view===problem.view ? problem.error : ''
 }

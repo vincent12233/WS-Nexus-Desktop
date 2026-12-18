@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from capture import PASSWORD, group_customer, workspace
 from desktop import connect, shots
-from device import CONTACT, SELF
+from device import CONTACT, OTHER, SELF
 from device_archive import click
 from device_direct import temporary_device, until
 from device_history import HistoryDevice
@@ -19,16 +19,22 @@ from seat_online import wait
 # Neither the fake Windows control nor the Node fixture connects to WhatsApp.
 HOST = """phone => {
   const local = window.dispatch
-  let pane, placed = false
+  const pages = window.webPages = new Map()
+  window.placed = null
   window.webCalls = []
   window.webActivity = 0
   addEventListener('nexus-web-activity', () => window.webActivity++)
-  window.webStatus = (view,state) =>
+  window.webStatus = (view,state) => {
+    if (state==='closed'||state==='failed') {
+      pages.delete(view)
+      if(placed===view)placed=null
+    }
     dispatchEvent(new CustomEvent('nexus-wa-status',{detail:{view,state}}))
+  }
   window.dispatch = async request => {
     if (typeof request === 'string') {
       webCalls.push({action:request})
-      if (request === 'nexus-web-hide') placed = false
+      if (request === 'nexus-web-hide') placed = null
       return {}
     }
     const {id,action,args} = request
@@ -40,29 +46,32 @@ HOST = """phone => {
     if (!request.session || 'url' in args || 'script' in args)
       throw Error('Invalid web control request')
     if (action === 'web.close') {
-      if (args.view === pane?.view) pane = null
+      pages.delete(args.view)
+      if (placed === args.view) placed = null
       return {id,result:{ok:true}}
     }
     if (action === 'web.open') {
-      // On the first resize WinUI can still be measuring the host panel.
-      if (!window.retryView) {
-        window.retryView = args.view
-        webCalls.at(-1).action = 'deferred-open'
-        return {id,result:{reopen:true,placed:false}}
-      }
-      pane = args
+      if (args.rect || [...pages.values()].some(p=>p.account===args.account)) throw Error('Duplicate or visible background open')
+      pages.set(args.view,args)
       setTimeout(() => webStatus(args.view,'ready'),0)
+      return {id,result:{ok:true}}
     }
     if (action === 'web.forget') {
       if (!args.confirm) throw Error('Missing logout confirmation')
-      pane = null
+      if([...pages.values()].some(p=>p.account===args.account))throw Error('Page is still in use')
       return {id,result:{ok:true}}
     }
-    if (!pane || args.view !== pane.view || args.account !== pane.account || args.generation !== pane.generation)
+    const pane = pages.get(args.view)
+    if (!pane || args.account !== pane.account || args.generation !== pane.generation)
       return {id,error:'Stale account or view'}
-    if (action === 'web.number') return {id,result:{phone:placed ? phone : ''}}
-    placed = !!args.rect
-    return {id,result:{ok:true,placed}}
+    if (action === 'web.number') return {id,result:{phone:placed===args.view ? phone : ''}}
+    // On the first resize WinUI can still be measuring the host panel.
+    if (!window.retryView) {
+      window.retryView = args.view
+      return {id,result:{placed:false}}
+    }
+    placed = args.view
+    return {id,result:{ok:true,placed:true}}
   }
 }"""
 
@@ -101,6 +110,34 @@ def check(context, home, runtime):
     pane = page.locator(".wa-viewport")
     customer = page.locator(".wa-customer")
 
+    def authorize(code, device, number):
+        before = page.evaluate("webCalls.length")
+        # Opening the website cannot imply permission to read private messages.
+        assert not device.commands("sync-settings")
+        click("开启采集", page)
+        dialog = page.get_by_role("dialog", name=f"接收私聊 · {code}", exact=True)
+        expect(dialog).to_be_visible()
+        page.wait_for_function("n => webCalls.slice(n).some(c => c.action==='nexus-web-hide')", arg=before)
+        click("检查助理授权", dialog)
+        grant = page.get_by_role("dialog", name="助理授权与偏好", exact=True)
+        expect(grant.get_by_label("授权账号")).to_have_value(code)
+        expect(grant.get_by_label("授权账号").locator("option")).to_have_count(1)
+        grant.get_by_label("允许导入一对一聊天记录").check()
+        click("保存设置", grant)
+        assert not device.commands("sync-settings")
+        dialog.get_by_label("本人登录号码").fill(number)
+        dialog.get_by_label("我允许检查此会话的登录身份").check()
+        click("核对身份", dialog)
+        expect(dialog.get_by_label("匹配后自动补空")).to_be_checked()
+        dialog.get_by_label(f"我确认这是助理 {code} 的账号").check()
+        click("开始接收", dialog)
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        initial, = until(lambda: device.commands("sync-settings") or page.wait_for_timeout(50))
+        assert initial["discover"]
+        device.emit("archive-ready")
+        expect(page.get_by_role("button", name="采集状态", exact=True)).to_be_visible()
+        return initial
+
     def selected(code):
         expect(accounts).to_be_visible()
         expect(account).to_be_hidden()
@@ -119,7 +156,12 @@ def check(context, home, runtime):
     def closed(view):
         page.wait_for_function("v => webCalls.some(c => c.action==='web.close' && c.args.view===v)", arg=view)
 
+    def live(*views):
+        assert set(page.evaluate("[...webPages.keys()]")) == set(views)
+        assert not page.evaluate("vs=>webCalls.some(c=>c.action==='web.close' && vs.includes(c.args.view))", list(views))
+
     def layout(view, since=0):
+        page.wait_for_function("v => placed===v", arg=view)
         page.wait_for_function("""([v,n]) => webCalls.slice(n).some(c => c.args?.view===v &&
             c.args.rect?.viewportWidth===innerWidth && c.args.rect?.viewportHeight===innerHeight)""", arg=[view, since])
         rect = page.evaluate("v => webCalls.filter(c => c.args?.view===v && c.args.rect).at(-1).args.rect", view)
@@ -158,8 +200,9 @@ def check(context, home, runtime):
             page.screenshot(path=shots / "web-small.png")
         click("打开网页版", page)
         first = opened(1, "A")
-        assert page.evaluate("window.retryView") == first
         layout(first)
+        assert page.evaluate("window.retryView") == first
+        live(first)
         before = page.evaluate("webCalls.length")
         click("AI 自动化", page.locator(".wa-tools"))
         panel = page.get_by_role("dialog", name="AI 自动化 · 助理 A", exact=True)
@@ -187,31 +230,7 @@ def check(context, home, runtime):
         expect(pane).to_have_attribute("data-state", "ready")
         page.set_viewport_size({"width": 1200, "height": 760})
         layout(first)
-        before = page.evaluate("webCalls.length")
-        # Opening the website cannot imply permission to read private messages.
-        assert not device.commands("sync-settings")
-        click("开启采集", page)
-        dialog = page.get_by_role("dialog", name="接收私聊 · A", exact=True)
-        expect(dialog).to_be_visible()
-        page.wait_for_function("n => webCalls.slice(n).some(c => c.action==='nexus-web-hide')", arg=before)
-        click("检查助理授权", dialog)
-        grant = page.get_by_role("dialog", name="助理授权与偏好", exact=True)
-        expect(grant.get_by_label("授权账号")).to_have_value("A")
-        expect(grant.get_by_label("授权账号").locator("option")).to_have_count(1)
-        grant.get_by_label("允许导入一对一聊天记录").check()
-        click("保存设置", grant)
-        assert not device.commands("sync-settings")
-        dialog.get_by_label("本人登录号码").fill(SELF)
-        dialog.get_by_label("我允许检查此会话的登录身份").check()
-        click("核对身份", dialog)
-        expect(dialog.get_by_label("匹配后自动补空")).to_be_checked()
-        dialog.get_by_label("我确认这是助理 A 的账号").check()
-        click("开始接收", dialog)
-        expect(page.locator("dialog[open]")).to_have_count(0)
-        initial, = until(lambda: device.commands("sync-settings") or page.wait_for_timeout(50))
-        assert initial["discover"]
-        device.emit("archive-ready")
-        expect(page.get_by_role("button", name="采集状态", exact=True)).to_be_visible()
+        initial = authorize("A", device, SELF)
         before = page.evaluate("webCalls.length")
         page.set_viewport_size({"width": 1600, "height": 900})
         selected("A")
@@ -231,10 +250,25 @@ def check(context, home, runtime):
         # Another linked device sends a question. Only A has granted capture.
         now = int(time())
         device.private("Which city?", at=now-30, key="FROM_WEB", outgoing=True)
-        click("切换到助理 B", accounts)
+        click("全部打开", page)
         second = opened(2, "B")
-        closed(first)
-        page.evaluate("view => webStatus(view,'failed')", first)
+        live(first, second)
+        selected("A")
+        expect(accounts).to_contain_text("已打开 2 / 2")
+        expect(accounts).to_contain_text("后台已打开")
+        expect(page.get_by_role("button", name="全部打开", exact=True)).to_be_disabled()
+        assert page.evaluate("placed") == first
+        if shots:
+            page.screenshot(path=shots / "multi-open.png")
+        click("切换到助理 B", accounts)
+        layout(second)
+        live(first, second)
+        # A native resize or restore can request fresh placement without knowing
+        # which account became active while the window was hidden.
+        before = page.evaluate("webCalls.length")
+        page.evaluate("webStatus('','layout')")
+        layout(second, before)
+        live(first, second)
         page.evaluate("view => webStatus(view,'activity')", first)
         assert page.evaluate("webActivity") == 0
         page.evaluate("view => webStatus(view,'activity')", second)
@@ -243,9 +277,25 @@ def check(context, home, runtime):
         expect(pane).to_have_attribute("data-state", "ready")
         assert not phone.count() or not phone.input_value()
         layout(second)
+        # Round trips preserve page identity. A background crash only restarts B.
+        click("切换到助理 A", accounts)
+        layout(first)
+        live(first, second)
         page.evaluate("view => webStatus(view,'failed')", second)
-        expect(pane).to_have_attribute("data-state", "failed")
-        closed(second)
+        expect(accounts).to_contain_text("网页重连中")
+        live(first)
+        replacement = opened(3, "B")
+        live(first, replacement)
+        assert page.evaluate("placed") == first
+        page.evaluate("view => webStatus(view,'closed')", second)
+        expect(accounts).to_contain_text("后台已打开")
+        click("切换到助理 B", accounts)
+        layout(replacement)
+        click("网页版设置", page)
+        click("关闭当前网页", page)
+        closed(replacement)
+        expect(pane).to_have_attribute("data-state", "idle")
+        live(first)
         device.private("Delhi", at=now-20, key="INCOMING")
         with workspace(home) as peer:
             grants = {r["account"]: r["archive"] for r in peer("assistant.settings")}
@@ -256,7 +306,13 @@ def check(context, home, runtime):
             page.set_viewport_size({"width": 1024, "height": 640})
             expect(account).to_have_value("B")
             account.select_option("A")
-            active = opened(3, "A")
+            active = first
+            layout(active)
+            live(active)
+            expect(pane).to_have_attribute("data-state", "ready")
+            click("全部打开", page)
+            other = opened(4, "B")
+            live(active,other)
             page.set_viewport_size({"width": 1600, "height": 900})
             selected("A")
             layout(active)
@@ -290,18 +346,51 @@ def check(context, home, runtime):
         expect(pane).to_have_attribute("data-state", "idle")
         assert page.evaluate("webCalls.filter(c => c.action==='web.forget').map(c => c.args.account)") == ["A"]
         click("打开网页版", page)
-        reopened = opened(4, "A")
+        reopened = opened(5, "A")
+        live(reopened,other)
+        layout(reopened)
         click("返回会话", page)
-        closed(reopened)
+        expect(pane).to_have_count(0)
+        expect(page.locator(".wa-switch")).to_contain_text("后台已打开 2 个网页")
+        live(reopened,other)
+        assert not page.evaluate("placed")
         chat.locator(".person").filter(has_text="同号主档").click()
         device.private("仍在接收")
         expect(chat.locator(".messages")).to_contain_text("仍在接收")
         assert device.commands("sync-settings") == [initial] and not device.commands("send")
         click("WhatsApp 网页版", page)
-        click("打开网页版", page)
-        locked = opened(5, "A")
+        layout(reopened)
+        live(reopened,other)
+        # Both direct-device receivers are separately authorized. Identical message
+        # keys and a shared, unlinked number must still belong to distinct inboxes.
+        second_device = HistoryDevice(runtime).profile(OTHER)
+        click("切换到助理 B", accounts)
+        layout(other)
+        initial_b = authorize("B", second_device, OTHER)
+        click("切换到助理 A", accounts)
+        layout(reopened)
+        live(reopened, other)
+        page.locator("[data-tab=home]").click()
+        expect(pane).to_have_count(0)
+        live(reopened,other)
+        unlinked = "+12025550156"
+        device.private("仅助理 A", phone=unlinked, key="PARALLEL")
+        second_device.private("仅助理 B", phone=unlinked, key="PARALLEL")
+        with workspace(home) as peer:
+            for code in ("A", "B"):
+                result = wait(lambda: peer("assistant.pending", account=code, phone=unlinked), lambda p: p["total"] >= 1)
+                assert [r["body"] for r in result["rows"]] == ["仅助理 " + code]
+            assert peer("workspace.snapshot")["customerCount"] == 1
+        assert device.commands("sync-settings") == [initial]
+        assert second_device.commands("sync-settings") == [initial_b] and not second_device.commands("send")
+        page.locator("[data-tab=chat]").click()
+        layout(reopened)
+        live(reopened,other)
+        assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length")==5
         page.keyboard.press("Control+l")
-        closed(locked)
+        closed(reopened)
+        closed(other)
+        live()
         expect(page.locator("input[name=password]")).to_be_visible()
         assert not errors, errors
     finally:
@@ -315,4 +404,4 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(executable_path=which("chromium"), args=["--no-sandbox"])
         check(browser.new_context(offline=True, viewport={"width": 1440, "height": 900}), home, runtime)
         browser.close()
-    print("Web host capability, account switching, concurrent capture, CRM association and automatic fill passed.")
+    print("Concurrent web sessions, background restart, two isolated receivers, CRM association and automatic fill passed.")

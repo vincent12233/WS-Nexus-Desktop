@@ -12,6 +12,7 @@ import { Entry, Brand } from './entry.jsx'
 import { CustomerForm } from './directory.jsx'
 import { Overview, Recent } from './overview.jsx'
 import { Chat } from './chat.jsx'
+import { useWebSessions } from './web-channel.js'
 import { archiveNotice } from './device.jsx'
 import { Registry } from './registry.jsx'
 import { Kbd, Badge } from './ui.jsx'
@@ -110,6 +111,7 @@ function canSynchronize(){
 }
 
 function Workbench({initial, preferences, dataVersion, demo, empty, lock, appearance, setAppearance}) {
+  const webSessions=useWebSessions(window.nexusWhatsAppWeb&&!demo&&!trial)
   const [data,setData]=useState(initial)
   const [modelAccount,setModelAccount]=useState(null)
   const [connections,setConnections]=useState({rows:[],errors:[]})
@@ -501,7 +503,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         {Object.entries(targets).map(([key,target])=>{
           const Screen=pages[key][2],active=page===key
           return <div key={key} class="screen" data-screen={key} hidden={!active}>
-            <ModuleBoundary active={active} revision={revision}><Screen {...context} active={active} target={target}/></ModuleBoundary>
+            <ModuleBoundary active={active} revision={revision}><Screen {...context} active={active} target={target} webSessions={key==='chat'?webSessions:undefined}/></ModuleBoundary>
           </div>
         })}
       </div>

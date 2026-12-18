@@ -30,6 +30,7 @@ export function useWebSessions(enabled) {
     const changed=({detail})=>{if(detail)sessions.status(detail)}
     window.addEventListener('nexus-wa-status',changed)
     window.addEventListener('nexus-lock',sessions.lock)
+    sessions.restore().catch(()=>{})
     return ()=>{
       window.removeEventListener('nexus-wa-status',changed)
       window.removeEventListener('nexus-lock',sessions.lock)

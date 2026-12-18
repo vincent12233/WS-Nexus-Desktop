@@ -83,3 +83,56 @@ test('no reconnect for revoked or manually closed accounts',t=>{
   assert.equal(pages.get(a).state,'failed')
   assert.equal(pages.get(b),null)
 })
+
+test('unlock restores saved assistants once and respects manual close during discovery', async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const sent=[]
+  const rows=[a,b,{code:'C'},{code:'D'},{code:'E',enabled:false},{code:'F',role:'support'}].map(r=>({
+    role:'assistant',enabled:true,scope:'all',binding:'bound',generation:1,transport:'device',phoneTail:'1234',...r
+  }))
+  const pages=createWebSessions(async(action,args)=>{
+    sent.push({action,...args})
+    if(action==='maintenance.accounts')return {rows}
+    if(action==='device.resume')return {started:false}
+    if(action==='web.saved'){
+      if(args.account==='B')pages.close(b)
+      if(args.account==='C')throw Error('invalid profile')
+      return {saved:args.account!=='D'}
+    }
+  },()=>{})
+  await Promise.all([pages.restore(),pages.restore()])
+  const accounts=action=>sent.filter(r=>r.action===action).map(r=>r.account)
+  assert.deepEqual(accounts('web.open'),['A'])
+  assert.deepEqual(accounts('device.resume'),['A','B','C','D'])
+  assert.deepEqual(accounts('device.start'),[])
+  pages.ensure(b)
+  assert.equal(pages.get(b),null)
+  const view=pages.get(a).identity.view
+  pages.status({view,state:'ready'})
+  assert.equal(pages.get(a).presence,undefined)
+  pages.status({view,state:'signed'})
+  assert.equal(pages.get(a).presence,'signed')
+  pages.status({view,state:'signed-12'})
+  assert.equal(pages.get(a).unread,12)
+  pages.status({view,state:'signed-0'})
+  assert.equal(pages.get(a).unread,0)
+  pages.status({view,state:'pair'})
+  assert.equal(pages.get(a).unread,undefined)
+  assert.equal(pages.get(a).presence,'pair')
+  pages.lock()
+})
+
+test('a late restore reply cannot open a profile after lock',async()=>{
+  let reply
+  const pages=createWebSessions(async action=>{
+    if(action==='maintenance.accounts')return {rows:[{...a,role:'assistant',enabled:true,scope:'all',binding:'A'}]}
+    if(action==='web.saved')return new Promise(resolve=>{reply=resolve})
+    assert.fail(action)
+  },()=>{})
+  const pending=pages.restore()
+  await Promise.resolve()
+  pages.lock()
+  reply({saved:true})
+  await pending
+  assert.equal(pages.count,0)
+})

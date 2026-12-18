@@ -494,6 +494,16 @@ public static partial class Workspace
                 contacts, total, accounts, groups, groupCount = groups.Count, activity, trend,
                 customerCount, waitingCount = Int("SELECT count(*) FROM as_pending WHERE message IS NULL"),
                 directoryOnlyCount = Int("SELECT count(*) "+DirectoryRows),
+                // Counts cover the whole inbox, including unlinked chats beyond the first page.
+                unreadByAssistant = Rows("""
+                    SELECT account,count(*) FROM (
+                        SELECT t.account FROM ws_thread t INDEXED BY ws_unread JOIN ws_customer c
+                            ON c.id=t.customer WHERE t.unread=1 AND c.archived=0
+                        UNION ALL
+                        SELECT p.account FROM wa_waiting_unread u JOIN as_pending p ON p.id=u.pending
+                            WHERE p.message IS NULL GROUP BY p.account,p.phone
+                    ) GROUP BY account
+                    """,r=>new {account=r.GetString(0),count=r.GetInt32(1)}),
                 unreadCount = Int("""
                     SELECT (SELECT count(*) FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c
                         ON c.id=t.customer WHERE t.unread=1 AND c.archived=0)

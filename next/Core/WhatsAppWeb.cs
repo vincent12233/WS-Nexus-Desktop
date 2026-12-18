@@ -36,6 +36,31 @@ internal static class WhatsAppWeb
         finally { CryptographicOperations.ZeroMemory(owner); }
     }
 
+    internal static object Phrases(SqliteConnection db,JsonElement args)
+    {
+        string account=args.Text("account",30);
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        if(FindBinding(sql,account,args.Int("generation",-1))==null)throw Changed();
+        switch(args.Text("operation"))
+        {
+            case "add":
+                string text=args.Text("body",500);
+                if(text.Length==0)throw new ArgumentException("请输入回复文字。");
+                sql.Exec("INSERT OR IGNORE INTO as_phrase(account,body) VALUES($p0,$p1)",account,text);
+                break;
+            case "remove":
+                sql.Exec("DELETE FROM as_phrase WHERE account=$p0 AND id=$p1",account,args.Int("id"));
+                break;
+            case "": break;
+            default: throw new ArgumentException("无效的常用语操作。");
+        }
+        var rows=sql.Rows("SELECT id,body FROM as_phrase WHERE account=$p0 ORDER BY id DESC",
+            r=>new {id=r.GetInt64(0),body=r.GetString(1)},account);
+        tx.Commit();
+        return rows;
+    }
+
     // One read snapshot covers the binding, exact CRM owner and this assistant's
     // existing thread. A lookup never creates a customer, thread or pending message.
     internal static object Peer(SqliteConnection db,JsonElement args)

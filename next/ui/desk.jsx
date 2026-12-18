@@ -240,7 +240,7 @@ export function Help() {
       <div class="desk-help"><span>{name}</span><kbd>{key}</kbd></div>)}</>
 }
 
-async function portrait(file) {
+export async function portrait(file) {
   if(!file||file.size>6*1024*1024||!['image/png','image/jpeg','image/webp'].includes(file.type)) throw new Error('请选择 6 MB 以内的 PNG、JPEG 或 WebP 图片。')
   const image=await createImageBitmap(file)
   const d=Math.min(image.width,image.height)

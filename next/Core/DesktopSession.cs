@@ -201,6 +201,9 @@ public sealed class DesktopSession : IDisposable
             throw new InvalidOperationException("工作区已替换或失去占用权限，请锁定后重新打开。");
         switch (action)
         {
+            case "web.phrases":
+                if(usage==null)throw WhatsAppWeb.Changed();
+                return WhatsAppWeb.Phrases(db,args);
             case "web.peer":
                 if(usage==null)throw new InvalidOperationException("网页版客户核对仅限桌面版加密工作区。");
                 return WhatsAppWeb.Peer(db,args);
@@ -230,6 +233,11 @@ public sealed class DesktopSession : IDisposable
             case "maintenance.prepareReset":
                 return reset.Prepare(db);
             case "session.lock":
+                if(args.Flag("disconnect") && usage!=null && !mustLock)
+                {
+                    try { device.ForgetActivePlans(db); }
+                    catch { Close(); throw; }
+                }
                 if (usage==null || mustLock || args.Flag("disconnect") || !(device.HasWork || groups.HasWork))
                     Close();
                 else

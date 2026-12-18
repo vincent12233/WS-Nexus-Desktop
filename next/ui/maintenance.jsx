@@ -651,7 +651,7 @@ function AccountRows(props) {
       pairingLeft={code=>setPendingPairings(list=>[...new Set([...list,who(code)])])}/>}
   </>
 }
-function AccountForm({row,operation,defaultRole,close,notify,refresh,filter,demo,pairingLeft}) {
+export function AccountForm({row,operation,defaultRole,close,notify,refresh,filter,demo,pairingLeft}) {
   const binding=operation==='bind'
   const deleting=operation==='delete'
   const keepHistory=binding && row?.role==='assistant'

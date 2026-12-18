@@ -19,6 +19,12 @@ def check(call):
         call("maintenance.account", operation=operation, role="assistant", code="A",
              revision=grant(call)["revision"], **options)
 
+    phrase, = call("web.phrases", account="A", generation=1, operation="add", body="常用问候")
+    assert not call("web.phrases", account="B", generation=1, operation="remove", id=phrase["id"])
+    assert call("web.phrases", account="A", generation=1) == [phrase]
+    call("web.phrases", account="A", generation=2, expect_error="授权")
+    assert not call("web.phrases", account="A", generation=1, operation="remove", id=phrase["id"])
+
     # Native profile identifiers must never be available through the local page.
     call("web.profile", **query, expect_error="没有这项操作")
     for invalid in ("", " A", "S", "unknown", "A\0B"):

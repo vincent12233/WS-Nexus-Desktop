@@ -29,7 +29,9 @@ try
     store.ForgetAll();
     store.Forget(a);
     Check(!Directory.Exists(root));
+    Check(!store.HasProfile(a) && !Directory.Exists(root));
     var first = store.Open(a);
+    Check(store.HasProfile(a) && !store.HasProfile(b));
     var second = store.Open(b);
     Check(first != second && Directory.Exists(first) && Directory.Exists(second));
     File.WriteAllText(Path.Combine(first, "session"), "fixture");

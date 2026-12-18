@@ -8,7 +8,9 @@ internal sealed class WebChatSessions<T>(Action<T> hide, Action<T> dispose) wher
     {
         internal readonly string Account = account, Key = key, View = view;
         internal readonly T Page = page;
-        internal bool Loaded;
+        internal bool Loaded {get;set;}
+        internal bool Inspecting {get;set;}
+        internal string Presence {get;set;}="";
         internal bool Authorized()
         {
             try { return authorized(); }

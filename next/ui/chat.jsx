@@ -2125,13 +2125,14 @@ function InboxStatus({account,connections,go,notify,demo,login,expandScope,showL
 }
 
 export function Chat(props) {
-  const [web,setWeb]=useState(false)
+  const plain=!Object.keys(props.target||{}).length
+  const [web,setWeb]=useState(plain)
   const lastWeb=useRef('')
-  useLayoutEffect(()=>{setWeb(false)},[props.target])
+  useLayoutEffect(()=>{setWeb(plain)},[props.target])
   if(!window.nexusWhatsAppWeb || props.demo || trial)return <ChatInbox {...props}/>
   const enabled=web&&props.active
   function enter(){
-    lastWeb.current=props.options?.seat_assistant||props.contacts.find(c=>c.threadId===props.person)?.account||lastWeb.current
+    lastWeb.current=props.target?.account||lastWeb.current||props.options?.seat_assistant||props.contacts.find(c=>c.threadId===props.person)?.account
     setWeb(true)
   }
   function back(account){

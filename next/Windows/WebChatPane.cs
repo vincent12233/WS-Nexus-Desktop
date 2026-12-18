@@ -75,12 +75,15 @@ internal sealed class WebChatPane
                 try
                 {
                     if(site.Loaded && site.Page.CoreWebView2 is { IsSuspended:true } core)core.Resume();
+                    if(site.Loaded)Inspect(site);
                 }
                 catch(Exception) { Failed(site); }
             }
         }
         finally { checking=false; }
     }
+
+    internal bool Saved(string key)=>!cleanupPending && profiles.Value.HasProfile(key);
 
     internal bool Matches(string key,string view)=>sites.Matches(key,view);
     internal void RequestLayout()
@@ -187,7 +190,7 @@ internal sealed class WebChatPane
 
     async Task InitializeAsync(Site site,string folder)
     {
-        // Stagger browser creation for "open all" without evicting other pages.
+        // Stagger browser creation on unlock without evicting other pages.
         await starting.WaitAsync();
         var page=site.Page;
         try
@@ -263,6 +266,7 @@ internal sealed class WebChatPane
                 page.Opacity=1;
                 page.IsHitTestVisible=page.IsTabStop=sites.Visible==site;
                 _=report(site.View,"ready");
+                Inspect(site);
             };
             core.Navigate(WebChatPolicy.Home);
         }
@@ -270,7 +274,40 @@ internal sealed class WebChatPane
         finally { starting.Release(); }
     }
 
-    // Explicit lookup only. Return a phone-shaped visible heading as an editable
+    // Only a fixed state and an optional unread count cross this boundary. Never extract a QR value,
+    // phone, cookie, message or contact from a background page.
+    async void Inspect(Site site)
+    {
+        if(site.Inspecting || !sites.Live(site))return;
+        site.Inspecting=true;
+        try
+        {
+            var core=site.Page.CoreWebView2;
+            if(!WebChatPolicy.IsPage(core.Source))return;
+            var value=await core.ExecuteScriptAsync("""
+                (() => {
+                  if(!navigator.onLine)return 'offline';
+                  if(document.querySelector('[data-ref] canvas, [data-testid="qrcode"], [data-testid="link-device-phone-number-code-screen"]'))return 'pair';
+                  if(!document.querySelector('#pane-side'))return 'unknown';
+                  const count=/^\(([0-9]{1,6})\)\s*WhatsApp(?: Web)?$/.exec(document.title);
+                  if(count)return 'signed-'+count[1];
+                  return /^WhatsApp(?: Web)?$/.test(document.title)?'signed-0':'signed';
+                })()
+                """).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+            var state=value switch { "\"signed\""=>"signed","\"offline\""=>"offline","\"pair\""=>"pair",_=>"unknown" };
+            if(value.Length is >=10 and <=15 && value.StartsWith("\"signed-",StringComparison.Ordinal) &&
+                value[^1]=='"' && value[8..^1].All(char.IsAsciiDigit))state=value[1..^1];
+            if(sites.Live(site) && WebChatPolicy.IsPage(core.Source) && site.Presence!=state)
+            {
+                site.Presence=state;
+                await report(site.View,state);
+            }
+        }
+        catch(Exception) { if(sites.Live(site)) { site.Presence=""; await report(site.View,"unknown"); } }
+        finally { site.Inspecting=false; }
+    }
+
+    // While the user has the lookup panel open, return a visible phone-shaped heading as an editable
     // suggestion. No account credentials, messages or contact lists cross this boundary.
     internal async Task<string> CandidateAsync(string view)
     {

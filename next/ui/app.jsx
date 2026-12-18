@@ -111,14 +111,16 @@ function canSynchronize(){
 }
 
 function Workbench({initial, preferences, dataVersion, demo, empty, lock, appearance, setAppearance}) {
-  const webSessions=useWebSessions(window.nexusWhatsAppWeb&&!demo&&!trial)
+  const webEnabled=window.nexusWhatsAppWeb&&!demo&&!trial
+  const webSessions=useWebSessions(webEnabled)
+  const defaults=webEnabled?{...defaultLayout,start:'chat'}:defaultLayout
   const [data,setData]=useState(initial)
   const [modelAccount,setModelAccount]=useState(null)
   const [connections,setConnections]=useState({rows:[],errors:[]})
   const [revision,bump]=useState(0)
   const [peerRevision,peerChanged]=useState(0)
-  const [options,setOptions]=useState({...defaultLayout,...preferences.options})
-  const initialPage=Object.hasOwn(pages,options.start)?options.start:'home'
+  const [options,setOptions]=useState({...defaults,...preferences.options})
+  const initialPage=Object.hasOwn(pages,options.start)?options.start:defaults.start
   const [page,setPage]=useState(initialPage)
   const [focused,focusCustomer]=useState(0)
   const [chatCustomer,onChatCustomer]=useState(0)
@@ -152,7 +154,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
   function configure(patch) {
     saving.current=saving.current.then(async()=>{
       const {revision,options}=optionsRef.current
-      const next={...defaultLayout,...options,...patch}
+      const next={...defaults,...options,...patch}
       const result=await call('desk.save',{options:next,revision})
       optionsRef.current={options:next,revision:result.revision}
       setOptions(next)
@@ -184,6 +186,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
     setPanel('')
     if(key!==page&&!back) setStack(list=>[...list.slice(-39),page])
     if(!tabs.includes(key)) setTabs(t=>t.includes(key)?t:[...t,key])
+    if(key==='chat'&&!target&&!back&&window.nexusWhatsAppWeb)target={}
     if(target||!targets[key]) setTargets(all=>({...all,[key]:target||{}}))
     if(target?.customerId) focusCustomer(target.customerId)
     setPage(key)
@@ -362,7 +365,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         if(!ready()||!await actions.current.refresh(ready)){if(live)setChanged(true);return}
         if(other){
           if(settings.revision!==optionsRef.current.revision){
-            const next={...defaultLayout,...settings.options}
+            const next={...defaults,...settings.options}
             optionsRef.current=settings
             setOptions(next)
             setTabs(old=>[...new Set([...old,...next.pins.filter(k=>Object.hasOwn(pages,k))])])

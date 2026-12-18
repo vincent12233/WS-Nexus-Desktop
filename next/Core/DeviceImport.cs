@@ -50,7 +50,7 @@ internal sealed partial class DeviceImport(object serial)
     readonly Dictionary<string,Job> jobs=new();
     readonly Dictionary<string,(string Role,string Error)> errors=new();
     long revision;
-    public bool HasWork=>jobs.Values.Any(j=>j.Background);
+    public bool HasWork=>jobs.Values.Any(j=>j.Background||j.Restoring);
 
     void Remove(SqliteConnection? db,Job job)
     {
@@ -60,6 +60,11 @@ internal sealed partial class DeviceImport(object serial)
         if(approvedConnection?.Ticket==job.Ticket)approvedConnection=null;
         try { job.Dispose(); }
         finally { if(db!=null) Finish(db,job,true); }
+    }
+
+    internal void ForgetActivePlans(SqliteConnection db)
+    {
+        foreach(var job in jobs.Values.Where(j=>j.Background||j.Restoring))job.ClearPlan(db);
     }
 
     internal void Lock(SqliteConnection db)
@@ -101,10 +106,11 @@ internal sealed partial class DeviceImport(object serial)
         bool advanced=false;
         if(manualLookup?.Cancel.IsCancellationRequested==true)StopContact(ref manualLookup);
         if(thumbnailLookup?.Cancel.IsCancellationRequested==true)StopContact(ref thumbnailLookup);
-        foreach(var job in jobs.Values.Where(j=>j.Background).ToArray())
+        foreach(var job in jobs.Values.Where(j=>j.Background||j.Restoring).ToArray())
         {
             try
             {
+                if(job.Restoring){ job.Restore(db); if(job.Background)revision++; continue; }
                 if(job.Sending!=null)
                 {
                     Finish(db,job,false);
@@ -142,8 +148,9 @@ internal sealed partial class DeviceImport(object serial)
         if(action.StartsWith("device.history",StringComparison.Ordinal))return HistoryAction(db,action,args);
         if(action.StartsWith("device.book",StringComparison.Ordinal))return BookAction(db,action,args);
         if(action.StartsWith("device.contact",StringComparison.Ordinal))return ContactAction(db,action,args);
+        if(action=="device.resume")return Resume(db,args);
         if(action=="device.list") return new {
-            revision,rows=jobs.Values.Where(j=>j.Background).Select(j=>j.Progress()).ToArray(),
+            revision,rows=jobs.Values.Where(j=>j.Background||j.Restoring).Select(j=>j.Progress()).ToArray(),
             errors=errors.Select(p=>new {account=p.Key,role=p.Value.Role,error=p.Value.Error}).ToArray()
         };
         if(action=="device.dismiss") return new {removed=errors.Remove(args.Text("account",30))};
@@ -192,7 +199,7 @@ internal sealed partial class DeviceImport(object serial)
             var existing=jobs.Values.FirstOrDefault(j=>j.Account==a.Account);
             if(existing!=null)
             {
-                if(existing.Background) throw new InvalidOperationException("此账号已在后台接收，请先停止该连接。");
+                if(existing.Background||existing.Restoring) throw new InvalidOperationException("此账号已在后台接收，请先停止该连接。");
                 Remove(db,existing);
             }
             var newJob=new Job(db,a,args,direct);
@@ -202,17 +209,29 @@ internal sealed partial class DeviceImport(object serial)
         }
         if(!jobs.TryGetValue(args.Text("ticket",40),out var job))
             throw new InvalidOperationException("本次接收已结束，请重新核对。");
+        if(job.Restoring && action!="device.stop")throw Changed();
         try
         {
             string? image=null;
             switch(action)
             {
-                case "device.stop": Remove(db,job); return new {phase="stopped"};
+                case "device.stop":
+                    if(job.Background||job.Restoring)job.ClearPlan(db);
+                    Remove(db,job);
+                    return new {phase="stopped"};
+                case "device.autoResume":
+                    job.SetAutoResume(db,args);
+                    revision++;
+                    break;
                 case "device.poll": if(!job.Background)image=job.Poll(db); break;
                 case "device.code": job.Code(db,args.Flag("confirm")); break;
                 case "device.check": job.Check(db); break;
                 case "device.control": job.Control(db,args); break;
-                case "device.start": job.Start(db,args); break;
+                case "device.start":
+                    job.Start(db,args);
+                    try { job.Remember(db,args.Flag("resume")); }
+                    catch { Remove(db,job); throw new InvalidOperationException("无法保存本机接收设置，已停止连接。"); }
+                    break;
                 case "device.enableSend": job.EnableSend(db,args); revision++; break;
                 case "device.now": job.Wake(db); break;
                 case "device.retryArchive": job.RetryArchive(db,args); break;
@@ -221,6 +240,6 @@ internal sealed partial class DeviceImport(object serial)
             if(job.Finished)Remove(db,job);
             return job.Progress(image);
         }
-        catch { if(!job.Background)Remove(db,job); throw; }
+        catch { if(!job.Background && jobs.ContainsKey(job.Ticket))Remove(db,job); throw; }
     }
 }

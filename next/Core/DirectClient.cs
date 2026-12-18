@@ -88,7 +88,7 @@ internal sealed partial class DirectClient : IDisposable
     static WahaClient.Uncertain Unknown()=>new("设备未确认发送结果，请在手机中核对后再处理。");
 
     static bool Phone(string value)=>value.Length is >=8 and <=16 && value[0]=='+' && value[1]!='0' && value[1..].All(char.IsAsciiDigit);
-    static string Folder(SqliteConnection db,string account,long generation)
+    internal static string Folder(SqliteConnection db,string account,long generation)
     {
         if(!Path.IsPathFullyQualified(db.DataSource) || generation<=0)
             throw new InvalidOperationException("请先在本机加密工作区绑定账号。");
@@ -114,6 +114,7 @@ internal sealed partial class DirectClient : IDisposable
         string folder=Folder(db,account,generation);
         if(!Directory.Exists(folder))return;
         using var held=Lock(folder);
+        File.Delete(Path.Combine(folder,"receive.sealed"));
         File.Delete(Path.Combine(folder,"device.sealed"));
         File.Delete(Path.Combine(folder,"device.sealed.tmp"));
         foreach(var file in Directory.EnumerateFiles(folder,"device.sealed.revoked-*"))File.Delete(file);

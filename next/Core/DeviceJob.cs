@@ -60,7 +60,7 @@ internal sealed partial class DeviceImport
         public bool Finished=>phase=="done" || (!manage && phase=="offline" && status!="SCAN_QR_CODE");
         public Transfer? Sending {get;set;}
         public object Progress(string? image=null)=>new {
-            ticket=Ticket,approval=ApprovalVersion,account=Account,role=Role,image,phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
+            ticket=Ticket,approval=ApprovalVersion,account=Account,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
             watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),notice=rooms?.Notice,
             mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
             linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
@@ -69,7 +69,7 @@ internal sealed partial class DeviceImport
             directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
             archiveWaiting=direct?.ArchiveWaiting??false,archiveLimited=direct?.ArchiveLimited??false,
-            portraits,portraitsSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
+            autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(resumeAt-Environment.TickCount64+999)/1000):0
         };
 

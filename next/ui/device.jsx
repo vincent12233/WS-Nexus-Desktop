@@ -19,7 +19,7 @@ const offline={
   FAILED:'会话连接失败，请在本机 WAHA 中检查登录状态。'
 }
 
-export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAuthorization}) {
+export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAuthorization,quickGrant}) {
   const account=row.code
   const seat=seatRole(row.role)
   const label=roleName(row.role)
@@ -36,6 +36,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const [pair,permitPair]=useState(false)
   const [me,setMe]=useState('')
   const [background,keep]=useState(false)
+  const [resume,setResume]=useState(!!quickGrant)
   const [liveEvents,setLiveEvents]=useState(false)
   const [send,setSend]=useState(false)
   const [sendFiles,setSendFiles]=useState(false)
@@ -46,6 +47,8 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const [fillWhenLinked,setFillWhenLinked]=useState(fromChat)
   const [operation,ask]=useState('')
   const direct=config?.transport==='device'
+  const simple=!!quickGrant&&direct&&!seat
+  const canResume=!!window.nexusWhatsAppWeb&&direct&&!seat&&background&&range!=='known'
   const single=range==='single',follow=range==='customers',known=range==='known'||follow
   const invalidPeer=phone=>!seat&&single&&(!valid(peer)||peer===phone)
   const scope=seat?{scope:'rooms',role:row.role}:{scope:range,peer:single?peer:'',media,includeArchived:direct}
@@ -119,7 +122,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
       if(action==='start'&&data.background){
         op.current=null
         changed()
-        const hint=!fromChat?'点击「查看会话」进入消息工作台。':send?'同步期间可逐条确认回复。':'可在会话中授权回复。'
+        const hint=simple?'':!fromChat?'点击「查看会话」进入消息工作台。':send?'同步期间可逐条确认回复。':'可在会话中授权回复。'
         notify(seat?'正在读取群目录，请选择要接收的群聊':'助理 '+account+' 已开启后台接收。'+hint)
         if(seat||fromChat)leave('chat',{role:row.role,synced:fromChat})
         else leave()
@@ -181,7 +184,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     const job=op.current
     if(!job||!confirm)return
     show({...progress,phase:'syncing'})
-    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,...(canCollect?{portraits}:{}),
+    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,resume:canResume&&resume,...(canCollect?{portraits}:{}),
       liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,sendFiles:seat&&send&&sendFiles})
   }
   function reset(transport=config.transport){
@@ -224,7 +227,11 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     <section class={phase==='ready'?'mt-stack device-review':'mt-stack'}>
       {phase==='loading'&&<p role="status">正在检查本机授权…</p>}
       {phase==='setup'&&!operation&&(blocked?<div class="mt-stack">
-        <p>{config.paused?'接收已暂停。请在自动化中心检查本助理的接收范围。':'请先在助理授权中开启一对一聊天记录导入。不会开启模型或媒体权限。'}</p>
+        {simple&&!config.paused&&<>
+          <p>允许本账号在这台电脑保存一对一聊天记录。首次采集请用网页登录的同一号码配对。</p>
+          <button class="btn primary" onClick={quickGrant}>允许保存私聊并继续</button>
+        </>}
+        {(!simple||config.paused)&&<p>{config.paused?'接收已暂停。请在自动化中心检查本助理的接收范围。':'请先在助理授权中开启一对一聊天记录导入。不会开启模型或媒体权限。'}</p>}
         {config.paused?<button class="btn" onClick={()=>leave('automation',{tab:'feeds'})}>查看接收范围</button>:
           <button class="btn" onClick={authorize}>检查助理授权</button>}
       </div>:<form class="mt-stack" onSubmit={probe} autoComplete="off">
@@ -235,7 +242,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           {!config.installed?<p class="mt-error" role="alert">设备直连暂不可用。请重新安装含设备组件的完整程序。使用精简版时，请确认已安装 Node.js 22 或更高版本。{seat&&'也可以改用本机 WAHA。'}</p>:<>
             <label class="field">本人登录号码<input type="tel" required value={me} readOnly={!!config.phone} autoComplete="off" placeholder="带 + 和国家区号"
               maxLength={24} onInput={e=>{setMe(e.currentTarget.value.replace(/[ ()-]/g,''));allow(false)}}/></label>
-            {!seat&&picker}
+            {simple?<details><summary>采集范围 · {single?'指定号码':follow?'跟随客户中心':known?'已有会话':'全部可用私聊'}{media?'和附件':''}</summary>{picker}</details>:!seat&&picker}
           </>}
         </>:<>
         <p>连接这台电脑上的 WAHA 会话。{seat?'核对本人号码后可查看群目录，逐群选择接收范围。':'先核对本人号码，确认后才会读取私聊。'}</p>
@@ -274,8 +281,9 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           <label><input type="checkbox" checked={liveEvents} onChange={e=>{setLiveEvents(e.currentTarget.checked);approve(false)}}/> 接收 WAHA 实时通知 · 有新消息时提前同步</label>
           {liveEvents&&<p class="mt-hint">通知可能包含整个账号的消息。按所选范围同步，不保存通知正文。{!seat&&'已核实的私聊表情会关联到原消息。'}断开后仍定时检查。</p>}
         </>}
-        {background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 每条回复都要确认</label>}
+        {!simple&&background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 每条回复都要确认</label>}
         {seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
+        {canResume&&<label><input type="checkbox" checked={resume} onChange={e=>{setResume(e.currentTarget.checked);approve(false)}}/> 下次解锁自动恢复接收（不含发送）</label>}
         {!seat&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
           <br/><span class="mt-hint">按完整号码关联已有客户，从私聊问答提取建议。{!known&&'未匹配的消息保留在「待关联」，不新建客户。'}</span>
         </label>}
@@ -283,7 +291,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           onChange={e=>{setFillWhenLinked(e.currentTarget.checked);approve(false)}}/> 匹配后自动补空
           <br/><span class="mt-hint">待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</span>
         </label>}
-        <p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>
+        {simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
         <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>
@@ -302,11 +310,11 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
       {error&&<p class="mt-error" role="alert">{error}</p>}
       {phase==='offline'&&progress.status==='SCAN_QR_CODE'&&<>
         <p class="mt-hint">扫码将把手机账号关联到这台电脑。关闭窗口只停止读取，解除关联请到手机的“已关联设备”。</p>
-        <label><input type="checkbox" checked={pair} onChange={e=>permitPair(e.currentTarget.checked)}/> 我确认这是自己的本机测试会话</label>
+        <label><input type="checkbox" checked={pair} onChange={e=>permitPair(e.currentTarget.checked)}/> 我确认这是自己的{simple?'本机会话':'本机测试会话'}</label>
         <div class="form-actions"><button class="btn primary" disabled={!pair} onClick={()=>pairing('code')}>显示配对码</button></div>
       </>}
       {phase==='code'&&<>
-        <p role="status">请用自己的测试账号，在手机的“已关联设备”中选择“关联设备”。</p>
+        <p role="status">请用自己的{simple?'账号':'测试账号'}，在手机的“已关联设备”中选择“关联设备”。</p>
         <img alt="本机会话配对码" src={progress.image} draggable={false} style="display:block;width:220px;max-width:100%;padding:10px;background:white;margin:auto" />
         <p class="mt-hint">配对码仅显示 30 秒，切换窗口会隐藏。请勿截图或分享。</p>
         <div class="form-actions">

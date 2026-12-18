@@ -32,7 +32,7 @@ internal sealed partial class DesktopApp
             number.ValueKind!=JsonValueKind.Number || !number.TryGetInt64(out var id) ||
             !root.TryGetProperty("session",out var keyValue) || keyValue.ValueKind!=JsonValueKind.String)return null;
         string? action=op.GetString();
-        if(action is not ("web.open" or "web.place" or "web.close" or "web.forget" or "web.number" or "maintenance.account"))
+        if(action is not ("web.saved" or "web.open" or "web.place" or "web.close" or "web.forget" or "web.number" or "maintenance.account"))
             return null;
         var token=keyValue.GetString()!;
         string Field(string name)=>args.TryGetProperty(name,out var value) &&
@@ -80,6 +80,7 @@ internal sealed partial class DesktopApp
             int generation=args.Int("generation",-1);
             string key=await Task.Run(()=>session!.WebProfile(token,account,generation));
             if(!Allowed())return Reject("工作区已变化，请重新打开网页版。");
+            if(action=="web.saved")return Ok(new {saved=webChat.Saved(key)});
             if(action=="web.forget")
             {
                 if(!args.Flag("confirm"))return Reject("请确认清除该账号的网页登录。");

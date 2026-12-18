@@ -40,7 +40,8 @@ HOST = """phone => {
     const {id,action,args} = request
     if (!action.startsWith('web.')) return local(request)
     webCalls.push({action,args})
-    if (action === 'web.peer') return local(request)
+    if (action === 'web.peer'||action==='web.phrases') return local(request)
+    if (action === 'web.saved') return {id,result:{saved:['A','B'].includes(args.account)}}
     if (!['web.open','web.place','web.close','web.number','web.forget'].includes(action))
       throw Error('Unexpected web command ' + action)
     if (!request.session || 'url' in args || 'script' in args)
@@ -53,7 +54,7 @@ HOST = """phone => {
     if (action === 'web.open') {
       if (args.rect || [...pages.values()].some(p=>p.account===args.account)) throw Error('Duplicate or visible background open')
       pages.set(args.view,args)
-      setTimeout(() => webStatus(args.view,'ready'),0)
+      setTimeout(() => {webStatus(args.view,'ready');webStatus(args.view,'signed')},0)
       return {id,result:{ok:true}}
     }
     if (action === 'web.forget') {
@@ -79,8 +80,11 @@ HOST = """phone => {
 def unlock(page):
     page.locator("input[name=password]").fill(PASSWORD)
     click("解锁并进入", page)
-    page.locator("[data-tab=chat]").click()
-    expect(page.locator(".chat-private")).to_be_visible()
+    if page.evaluate("!!window.nexusWhatsAppWeb"):
+        expect(page.locator(".wa-accounts")).to_be_visible()
+    else:
+        page.locator("[data-tab=chat]").click()
+        expect(page.locator(".chat-private")).to_be_visible()
 
 
 def check(context, home, runtime):
@@ -118,6 +122,18 @@ def check(context, home, runtime):
         dialog = page.get_by_role("dialog", name=f"接收私聊 · {code}", exact=True)
         expect(dialog).to_be_visible()
         page.wait_for_function("n => webCalls.slice(n).some(c => c.action==='nexus-web-hide')", arg=before)
+        if code == "A":
+            click("允许保存私聊并继续", dialog)
+        else:
+            advanced(dialog, code, device)
+        complete(dialog, code, number)
+        initial, = until(lambda: device.commands("sync-settings") or page.wait_for_timeout(50))
+        assert initial["discover"]
+        device.emit("archive-ready")
+        expect(page.get_by_role("button", name="采集状态", exact=True)).to_be_visible()
+        return initial
+
+    def advanced(dialog, code, device):
         click("检查助理授权", dialog)
         grant = page.get_by_role("dialog", name="助理授权与偏好", exact=True)
         expect(grant.get_by_label("授权账号")).to_have_value(code)
@@ -125,19 +141,16 @@ def check(context, home, runtime):
         grant.get_by_label("允许导入一对一聊天记录").check()
         click("保存设置", grant)
         assert not device.commands("sync-settings")
+
+    def complete(dialog, code, number):
         dialog.get_by_label("本人登录号码").fill(number)
         dialog.get_by_label("我允许检查此会话的登录身份").check()
         click("核对身份", dialog)
+        expect(dialog.get_by_label("下次解锁自动恢复接收")).to_be_checked()
         expect(dialog.get_by_label("匹配后自动补空")).to_be_checked()
         dialog.get_by_label(f"我确认这是助理 {code} 的账号").check()
         click("开始接收", dialog)
         expect(page.locator("dialog[open]")).to_have_count(0)
-        initial, = until(lambda: device.commands("sync-settings") or page.wait_for_timeout(50))
-        assert initial["discover"]
-        device.emit("archive-ready")
-        expect(page.get_by_role("button", name="采集状态", exact=True)).to_be_visible()
-        return initial
-
     def selected(code):
         expect(accounts).to_be_visible()
         expect(account).to_be_hidden()
@@ -178,7 +191,10 @@ def check(context, home, runtime):
         chat = page.locator(".chat-private")
         if shots:
             page.screenshot(path=shots / "web-inbox.png")
-        click("WhatsApp 网页版", page)
+        second = opened(2, "B")
+        first = page.evaluate("[...webPages.values()].find(p=>p.account==='A').view")
+        layout(first)
+        live(first, second)
         selected("A")
         if shots:
             page.screenshot(path=shots / "web-start.png")
@@ -188,23 +204,21 @@ def check(context, home, runtime):
         expect(pane).to_have_count(0)
         page.locator("[data-tab=chat]").click()
         selected("B")
+        page.evaluate("view => webStatus(view,'signed-23')", first)
+        expect(accounts.locator(".wa-unread")).to_have_text("23")
+        page.evaluate("view => webStatus(view,'signed')", first)
+        expect(accounts.locator(".wa-unread")).to_have_count(0)
         page.set_viewport_size({"width": 1024, "height": 640})
-        expect(accounts).to_be_hidden()
-        expect(account).to_be_visible()
-        expect(account).to_have_value("B")
-        assert account.locator("option").evaluate_all("rows => rows.map(o => o.value)") == ["A", "B"]
-        account.select_option("A")
-        expect(account).to_have_value("A")
-        assert not page.evaluate("window.retryView || webCalls.some(c => c.action==='web.open')")
+        selected("B")
+        click("切换到助理 A", accounts)
+        selected("A")
         if shots:
             page.screenshot(path=shots / "web-small.png")
-        click("打开网页版", page)
-        first = opened(1, "A")
         layout(first)
         assert page.evaluate("window.retryView") == first
-        live(first)
+        live(first, second)
         before = page.evaluate("webCalls.length")
-        click("AI 自动化", page.locator(".wa-tools"))
+        click("AI 助手", page.locator(".wa-tools"))
         panel = page.get_by_role("dialog", name="AI 自动化 · 助理 A", exact=True)
         expect(panel.get_by_role("button", name="助理授权")).to_be_visible()
         expect(panel.get_by_label("来信助理")).to_have_count(0)
@@ -215,9 +229,9 @@ def check(context, home, runtime):
         expect(panel).to_be_hidden()
         layout(first, before)
         before = page.evaluate("webCalls.length")
-        click("核对客户", page)
+        click("客户资料", page.locator(".wa-tools"))
         page.wait_for_function("n => webCalls.slice(n).some(c => c.action==='nexus-web-hide')", arg=before)
-        expect(customer.get_by_text("窄窗口下请手动输入号码", exact=False)).to_be_visible()
+        expect(customer.get_by_text("可手动输入", exact=False)).to_be_visible()
         expect(customer.get_by_role("button", name="读取网页号码", exact=True)).to_be_hidden()
         phone.fill(CONTACT)
         expect(customer.get_by_role("button", name="查询客户", exact=True)).to_be_enabled()
@@ -231,18 +245,22 @@ def check(context, home, runtime):
         page.set_viewport_size({"width": 1200, "height": 760})
         layout(first)
         initial = authorize("A", device, SELF)
+        for enabled in (False, True):
+            click("采集状态", page)
+            switch = page.get_by_label("下次解锁自动恢复接收")
+            expect(switch).to_be_checked(checked=not enabled)
+            switch.click()
+            expect(page.locator("dialog[open]")).to_have_count(0)
+            page.wait_for_function("v=>placed===v", arg=first)
+        assert device.commands("sync-settings")==[initial]
         before = page.evaluate("webCalls.length")
         page.set_viewport_size({"width": 1600, "height": 900})
         selected("A")
         layout(first, before)
         before = page.evaluate("webCalls.length")
-        click("核对客户", page)
+        click("客户资料", page.locator(".wa-tools"))
         layout(first, before)
-        assert not page.evaluate("webCalls.some(c => c.action==='web.number')")
-        click("读取网页号码", page)
         expect(phone).to_have_value(CONTACT)
-        assert not page.evaluate("webCalls.some(c => c.action==='web.peer')")
-        click("查询客户", page)
         expect(customer.get_by_text("待关联", exact=True)).to_be_visible()
         if shots:
             page.screenshot(path=shots / "web-waiting.png")
@@ -250,13 +268,10 @@ def check(context, home, runtime):
         # Another linked device sends a question. Only A has granted capture.
         now = int(time())
         device.private("Which city?", at=now-30, key="FROM_WEB", outgoing=True)
-        click("全部打开", page)
-        second = opened(2, "B")
         live(first, second)
         selected("A")
-        expect(accounts).to_contain_text("已打开 2 / 2")
-        expect(accounts).to_contain_text("后台已打开")
-        expect(page.get_by_role("button", name="全部打开", exact=True)).to_be_disabled()
+        expect(accounts.get_by_text("已登录", exact=True)).to_have_count(2)
+        expect(page.get_by_role("button", name="全部打开", exact=True)).to_have_count(0)
         assert page.evaluate("placed") == first
         if shots:
             page.screenshot(path=shots / "multi-open.png")
@@ -282,16 +297,16 @@ def check(context, home, runtime):
         layout(first)
         live(first, second)
         page.evaluate("view => webStatus(view,'failed')", second)
-        expect(accounts).to_contain_text("网页重连中")
+        expect(accounts).to_contain_text("重连中")
         live(first)
         replacement = opened(3, "B")
         live(first, replacement)
         assert page.evaluate("placed") == first
         page.evaluate("view => webStatus(view,'closed')", second)
-        expect(accounts).to_contain_text("后台已打开")
+        expect(accounts.get_by_text("已登录", exact=True)).to_have_count(2)
         click("切换到助理 B", accounts)
         layout(replacement)
-        click("网页版设置", page)
+        click("账号设置 B", accounts)
         click("关闭当前网页", page)
         closed(replacement)
         expect(pane).to_have_attribute("data-state", "idle")
@@ -304,19 +319,21 @@ def check(context, home, runtime):
             assert peer("assistant.pending", account="B")["total"] == 0
             assert peer("workspace.snapshot")["customerCount"] == 0
             page.set_viewport_size({"width": 1024, "height": 640})
-            expect(account).to_have_value("B")
-            account.select_option("A")
+            selected("B")
+            click("下一个未读账号", accounts)
+            selected("A")
             active = first
             layout(active)
             live(active)
             expect(pane).to_have_attribute("data-state", "ready")
-            click("全部打开", page)
+            click("切换到助理 B", accounts)
             other = opened(4, "B")
             live(active,other)
+            click("切换到助理 A", accounts)
             page.set_viewport_size({"width": 1600, "height": 900})
             selected("A")
             layout(active)
-            click("核对客户", page)
+            click("客户资料", page.locator(".wa-tools"))
             phone.fill(CONTACT)
             click("查询客户", page)
             expect(customer.get_by_text("待关联", exact=True)).to_be_visible()
@@ -335,11 +352,21 @@ def check(context, home, runtime):
         expect(customer.get_by_text("Delhi", exact=True)).to_be_visible()
         if shots:
             page.screenshot(path=shots / "web-matched.png")
-        click("网页版设置", page)
+        click("翻译", page.locator(".wa-tools"))
+        click("翻译最近采集的文字", customer)
+        translation = page.get_by_role("dialog", name="翻译原文")
+        expect(translation).to_contain_text("Delhi")
+        click("关闭", translation)
+        click("快捷回复", page.locator(".wa-tools"))
+        customer.get_by_label("常用语").fill("收到，谢谢")
+        click("添加常用语", customer)
+        expect(customer.get_by_text("收到，谢谢", exact=True)).to_be_visible()
+        click("关闭快捷回复", customer)
+        click("账号设置 A", accounts)
         click("清除网页登录", page)
         click("取消", page)
         assert not page.evaluate("webCalls.some(c => c.action==='web.forget')")
-        click("网页版设置", page)
+        click("账号设置 A", accounts)
         click("清除网页登录", page)
         click("确认清除", page)
         closed(active)
@@ -349,7 +376,7 @@ def check(context, home, runtime):
         reopened = opened(5, "A")
         live(reopened,other)
         layout(reopened)
-        click("返回会话", page)
+        click("聊天记录", page.locator(".wa-tools"))
         expect(pane).to_have_count(0)
         expect(page.locator(".wa-switch")).to_contain_text("后台已打开 2 个网页")
         live(reopened,other)
@@ -387,12 +414,46 @@ def check(context, home, runtime):
         layout(reopened)
         live(reopened,other)
         assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length")==5
+        # Manage a third, fresh account without terminating either running account.
+        click("添加账号", accounts)
+        page.get_by_label("账号名称", exact=True).fill("售后一组")
+        click("去扫码", page)
+        card = accounts.locator(".wa-card").filter(has_text="售后一组")
+        expect(card.locator(".wa-account")).to_have_attribute("aria-pressed","true")
+        code = page.evaluate("webCalls.filter(c=>c.action==='web.open').at(-1).args.account")
+        third = opened(6, code)
+        layout(third)
+        live(reopened,other,third)
+        card.locator(".wa-account").click(button="right")
+        click("置顶", page)
+        expect(accounts.locator(".wa-card").first).to_contain_text("售后一组")
+        click("账号设置 " + code, accounts)
+        page.get_by_label("工作台备注").fill("售后值班")
+        click("保存显示设置", page)
+        expect(accounts.locator(".wa-card").first).to_contain_text("售后值班")
+        click("账号设置 " + code, accounts)
+        click("删除账号", page)
+        page.get_by_label("我确认从当前工作区删除账号").check()
+        click("删除账号", page)
+        closed(third)
+        expect(accounts.locator(".wa-card")).to_have_count(2)
+        live(reopened,other)
         page.keyboard.press("Control+l")
         closed(reopened)
         closed(other)
         live()
         expect(page.locator("input[name=password]")).to_be_visible()
+        unlock(page)
+        expect(accounts.get_by_text("已登录", exact=True)).to_have_count(2)
+        assert len(page.evaluate("[...webPages.keys()]")) == 2
+        assert device.commands("sync-settings") == [initial]
+        assert second_device.commands("sync-settings") == [initial_b]
         assert not errors, errors
+    except Exception:
+        if shots:
+            page.screenshot(path=shots / "error.png")
+        print(errors)
+        raise
     finally:
         page.close()
         process.stdin.close()

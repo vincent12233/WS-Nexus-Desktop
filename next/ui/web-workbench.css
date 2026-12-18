@@ -1,49 +1,48 @@
-.wa-shell,.wa-work { height:100%; display:grid; min-width:0; grid-template-rows:auto minmax(0,1fr) }
+.wa-shell { height:100%; display:grid; min-width:0; grid-template-rows:auto minmax(0,1fr) }
 .wa-shell[data-web=true] { grid-template-rows:minmax(0,1fr) }
-.wa-switch,.wa-bar,.wa-foot,.wa-customer header,.wa-customer dl div { display:flex; align-items:center; gap:10px }
+.wa-switch,.wa-bar,.wa-customer header,.wa-customer dl div { display:flex; align-items:center; gap:10px }
 .wa-switch,.wa-bar { border-bottom:1px solid var(--rule); padding:0 16px }
 .wa-switch { gap:22px }
 .wa-switch>* { display:inline-flex; gap:7px; align-items:center; color:var(--body); padding:10px 2px; border-bottom:2px solid transparent }
 .wa-switch strong { color:var(--accent); border-color:currentColor }
 .wa-switch button:hover,.wa-switch button:focus-visible { color:var(--accent) }
-.wa-work { grid-template-rows:auto minmax(0,1fr) auto; container:wa / inline-size }
-/* Notifications must stay outside the native browser's rectangle. */
+
+.wa-work { height:100%; min-width:0; display:flex; min-height:0; container:wa / inline-size; --aw:210px; --tw:70px }
+.wa-main { flex:1; min-width:0; display:flex; flex-direction:column }
 .shell:has(.wa-work)>.notice { top:6px; bottom:auto; max-height:calc(var(--bar-height) - 12px) }
-.wa-bar { flex-wrap:wrap; gap:6px 10px; padding-block:9px }
-.wa-bar .control { display:none; min-width:106px; max-width:min(275px,31%); text-overflow:ellipsis }
-.wa-current { display:flex; align-items:center; gap:8px; color:var(--body); margin-left:10px; white-space:nowrap }
-.wa-current b { margin-left:6px; max-width:310px; overflow:hidden; text-overflow:ellipsis; color:var(--ink) }
-.wa-sync { margin-left:auto }
-.wa-open-all:disabled { color:var(--quiet) }
-.wa-switch small { font-size:12px; color:var(--quiet) }
+.wa-bar { min-height:54px; padding-block:7px }
+.wa-bar strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.wa-bar small,.wa-switch small { font-size:12px; color:var(--quiet) }
+.wa-sync { margin-left:auto; flex-shrink:0 }
 .wa-bar .connected { color:var(--success); background:color-mix(in srgb,var(--success) 7%,var(--paper)); border-color:transparent }
-.wa-sync small { font-weight:600; font-size:12px }
-.wa-body { position:relative; display:flex; min-width:0; min-height:0; overflow:hidden }
-.wa-accounts { width:206px; display:flex; flex-direction:column; gap:12px; padding:16px 10px 12px; border-right:1px solid var(--rule) }
-.wa-accounts header,.wa-presence { display:flex; justify-content:space-between; align-items:center }
-.wa-accounts header { padding-inline:5px; font-size:15px }
+.wa-body { position:relative; flex:1; display:flex; min-width:0; min-height:0; overflow:hidden }
+.wa-accounts { width:var(--aw); flex-shrink:0; display:flex; flex-direction:column; gap:10px; padding:10px; border-right:1px solid var(--rule) }
+.wa-accounts header { display:flex; justify-content:space-between; align-items:center; padding-left:5px; font-size:15px }
 .wa-accounts small,.wa-find,.wa-items p { font-size:12px; color:var(--quiet) }
 .wa-find { display:flex; align-items:center; gap:5px; padding:8px; border-radius:var(--radius); background:var(--rail); font-size:13px }
 .wa-find:focus-within { outline:2px solid var(--focus) }
 .wa-find svg { width:16px; height:16px }
 .wa-items { margin:0 -5px; padding:3px 5px; flex:1; min-height:0; overflow:auto }
 .wa-items p { text-align:center; margin-top:12px }
-.wa-account { display:grid; align-items:center; grid-template-columns:32px minmax(0,1fr); width:100%; padding:11px 10px 8px; border:1px solid var(--rule); border-radius:var(--radius); margin-bottom:8px }
-.wa-account[aria-pressed=true] { color:var(--accent); background:var(--selected); border-color:var(--accent) }
-.wa-avatar { display:grid; place-items:center; width:32px; height:32px; border-radius:50%; background:var(--rail); color:var(--body); font-weight:600 }
+
+.wa-find input { min-width:0; width:100% }
+.wa-card { position:relative; margin-bottom:5px }
+.wa-account { display:grid; align-items:center; grid-template-columns:34px minmax(0,1fr); gap:8px; width:100%; padding:12px 28px 12px 8px; border:1px solid transparent; border-radius:var(--radius); text-align:left }
+.wa-card .wa-account[aria-pressed=true] { color:var(--accent); background:var(--selected); box-shadow:inset 3px 0 var(--accent) }
+.wa-avatar { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:var(--rail); color:var(--body); font-weight:600; overflow:hidden }
+.wa-avatar img { width:100%; height:100%; object-fit:cover }
 .wa-account[aria-pressed=true] .wa-avatar { background:var(--accent); color:var(--paper) }
-.wa-who { display:grid; gap:2px }
+.wa-who { display:grid; gap:4px; min-width:0 }
 .wa-who strong,.wa-who small { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-.wa-presence { grid-column:1/-1; gap:4px; flex-wrap:wrap }
-.wa-presence small:last-child { display:inline-flex; align-items:center; gap:4px }
-.wa-presence small:last-child:before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor }
-.wa-presence .wa-running { color:var(--accent) }
-.wa-presence .wa-online { color:var(--success) }
-.wa-tools { width:68px; flex-shrink:0; display:flex; flex-direction:column; gap:6px; padding:8px 4px; overflow:auto; border-left:1px solid var(--rule) }
+.wa-who strong svg { width:13px; height:13px; vertical-align:middle }
+.wa-who small span:before { content:""; display:inline-block; margin-right:4px; width:6px; height:6px; border-radius:50%; background:currentColor }
+.wa-online { color:var(--success) }
+.wa-card .wa-more { position:absolute; right:1px; top:3px; width:28px; height:28px; color:var(--body) }
+.wa-unread { position:absolute; right:5px; bottom:6px; padding:1px 5px; min-width:18px; background:#be2845; color:white; font-size:11px; text-align:center; border-radius:12px }
+.wa-tools { width:var(--tw); flex-shrink:0; display:flex; flex-direction:column; gap:6px; padding:8px 4px; overflow:auto; border-left:1px solid var(--rule) }
 .wa-tools button { flex-direction:column; gap:5px; padding:10px 0; color:var(--body); font-size:12px }
 .wa-tools button[aria-pressed=true] { color:var(--accent); background:var(--selected) }
 .wa-tools button:last-child { margin-top:auto }
-.wa-tools .wa-manage,.wa-manual { display:none }
 .wa-viewport { flex:1; min-width:0; min-height:0; overflow:auto; background:var(--rail); display:flex; align-items:safe center; justify-content:safe center }
 .wa-start { display:grid; justify-items:center; gap:14px; width:min(460px,100%); padding:24px; text-align:center }
 .wa-start p,.wa-tip,.wa-customer p { color:var(--body); line-height:1.75; overflow-wrap:anywhere }
@@ -54,7 +53,7 @@
 .wa-emblem svg:first-child { width:82px; height:82px }
 .wa-emblem svg+svg { position:absolute; bottom:5px; right:-15px; width:45px; height:45px; border-radius:50%; padding:5px; background:var(--paper); color:var(--success) }
 .wa-customer { width:286px; flex-shrink:0; padding:16px 18px; background:var(--paper); overflow:auto; border-left:1px solid var(--rule) }
-.wa-customer header,.wa-customer dl div,.wa-foot { justify-content:space-between }
+.wa-customer header,.wa-customer dl div { justify-content:space-between }
 .wa-customer header { margin-bottom:6px; font-size:16px }
 .wa-customer form,.wa-customer section { display:grid; gap:12px; padding-block:20px }
 .wa-customer form { margin-bottom:12px; border-bottom:1px solid var(--rule) }
@@ -65,26 +64,23 @@
 .wa-customer dt { flex-shrink:0 }
 .wa-customer dl div { padding-block:7px }
 .wa-customer h2,.wa-customer small { overflow-wrap:anywhere }
-.wa-foot { padding:6px 16px; flex-wrap:wrap; gap:2px 10px; color:var(--quiet); border-top:1px solid var(--rule); font-size:12px }
-.wa-foot span { display:inline-flex; align-items:center; gap:5px }
-.wa-foot svg { width:15px; height:15px }
+
 .wa-tip { margin-block:10px }
-@container wa (width < 1130px) {
-  .wa-accounts,.wa-current { display:none }
-  .wa-bar .control,.wa-tools .wa-manage { display:flex }
+.wa-customer textarea { width:100%; resize:vertical }
+.wa-customer section p { user-select:text; white-space:pre-wrap }
+.wa-customer section+section { border-top:1px solid var(--rule) }
+@container wa (width < 1150px) {
+  .wa-work>.wa-accounts { --aw:166px; padding:7px }
+  .wa-account { grid-template-columns:26px minmax(0,1fr); padding-left:6px; gap:5px }
+  .wa-avatar { width:26px; height:26px }
+  .wa-customer { position:absolute; inset:0 var(--tw) 0 0; width:auto; padding-inline:max(18px,calc(50% - 245px)) }
 }
-@container wa (1130px <= width < 1330px) {
-  .wa-body:has(.wa-customer) .wa-accounts,.wa-bar:has(+ .wa-body .wa-customer) .wa-current { display:none }
-  .wa-bar:has(+ .wa-body .wa-customer) .control { display:flex }
-}
-@container wa (width < 1110px) {
-  .wa-customer { position:absolute; inset:0 68px 0 0; width:auto; padding-inline:max(18px,calc(50% - 245px)) }
-  .wa-customer .wa-read { display:none }
-  .wa-manual { display:block; font-size:13px }
-}
-@container wa (width < 670px) {
-  .wa-bar { padding:7px 8px; gap:6px }
-  .wa-bar .control { flex:1; max-width:calc(100% - 146px) }
-  .wa-bar .btn { font-size:13px; padding-inline:8px }
-  .wa-foot { padding:6px 10px }
+@container wa (width < 820px) {
+  .wa-work>.wa-accounts { --aw:131px; padding:6px }
+  .wa-accounts .btn { font-size:12px; padding-inline:4px }
+  .wa-account { grid-template-columns:minmax(0,1fr); font-size:13px }
+  .wa-avatar,.wa-bar small { display:none }
+  .wa-bar { padding:6px; gap:5px }
+  .wa-bar .btn { font-size:12px; padding-inline:6px }
+  .wa-body { --tw:56px }
 }

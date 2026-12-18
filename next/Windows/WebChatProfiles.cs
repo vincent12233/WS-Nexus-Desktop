@@ -72,6 +72,17 @@ internal sealed class WebChatProfiles
         return slot;
     }
 
+    internal bool HasProfile(string key)
+    {
+        if (!IsKey(key)) throw Invalid();
+        lock (Gate)
+        {
+            if (!Folder(active, false)) return false;
+            var marker = Path.Combine(active, key);
+            return Exists(marker, false) && Exists(Path.Combine(Owned(Read(marker),key),"profile"), true);
+        }
+    }
+
     internal string Open(string key)
     {
         if (!IsKey(key)) throw Invalid();

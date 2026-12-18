@@ -1,3 +1,4 @@
+import { BrandMark } from './brand.jsx'
 import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Messages, Phone, FileUp, Lock, Shield, ArrowRight, Contacts, Check, X, Search } from './icons.js'
@@ -126,7 +127,7 @@ function PhoneDesk(){
   }
   const items=chatMode&&rows&&[['文字',rows.length],['客户来信',incoming],['助理回复',rows.length-incoming]]
   return <>
-    <header><div class="bar"><div class="brand"><svg width="28" height="25" viewBox="0 0 28 25" aria-hidden="true"><path fill="#455aec" d="M0 24 8 1H14L6 24Z"/><path fill="#17213f" d="M8 1H14L21 24H15Z"/><path fill="#ff815e" d="M15 24 22 1H28L21 24Z"/></svg> WS Nexus</div>
+    <header><div class="bar"><div class="brand"><BrandMark/> WS Nexus</div>
       {(text||file||busy)?<button class="clear" onClick={()=>clear()}><X/>清空本页</button>:<span class="local"><Shield/>仅在本机</span>}
     </div></header>
     <main>

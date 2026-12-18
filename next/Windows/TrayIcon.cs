@@ -17,6 +17,20 @@ internal sealed class TrayIcon : IDisposable
     public bool Installed { get; private set; }
     public bool EndingSession { get; private set; }
 
+    // WM_SETICON does not take ownership. Keep one pair for all WinUI windows.
+    static readonly nint largeIcon, smallIcon;
+    static TrayIcon()
+    {
+        ExtractIconEx(Environment.ProcessPath!, 0, out largeIcon, out smallIcon, 1);
+    }
+
+    public static void SetWindowIcons(Window owner)
+    {
+        var handle = WinRT.Interop.WindowNative.GetWindowHandle(owner);
+        if (largeIcon != 0) SendMessage(handle, 0x80, 1, largeIcon);
+        if (smallIcon != 0) SendMessage(handle, 0x80, 0, smallIcon);
+    }
+
     public TrayIcon(Window window, Action exit)
     {
         this.window = window;
@@ -27,13 +41,14 @@ internal sealed class TrayIcon : IDisposable
             Size = (uint)Marshal.SizeOf<IconData>(), Handle = WinRT.Interop.WindowNative.GetWindowHandle(window),
             Id = 1, Flags = 1|2|4|128, Message = Callback, Tip = window.Title + " · 单击恢复，右键退出"
         };
-        if (ExtractIconEx(Environment.ProcessPath!, 0, 0, out icon.Image, 1) == 1 &&
-            icon.Image != 0 && SetWindowSubclass(icon.Handle, hook, 1, 0)) Install();
+        icon.Image = smallIcon != 0 ? smallIcon : largeIcon;
+        if (icon.Image != 0 && SetWindowSubclass(icon.Handle, hook, 1, 0)) Install();
     }
 
     void Install()
     {
-        Installed = Shell_NotifyIcon(0, ref icon);
+        icon.Version = 0;
+        Installed = Shell_NotifyIcon(0, ref icon) || Shell_NotifyIcon(1, ref icon);
         icon.Version = 4;
         modern = Installed && Shell_NotifyIcon(4, ref icon);
         if (!Installed && !window.AppWindow.IsVisible) Restore(window);
@@ -86,7 +101,6 @@ internal sealed class TrayIcon : IDisposable
         if (Installed) Shell_NotifyIcon(2, ref icon);
         Installed = false;
         RemoveWindowSubclass(icon.Handle, hook, 1);
-        if (icon.Image != 0) DestroyIcon(icon.Image);
         icon = default;
     }
 
@@ -113,8 +127,8 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("comctl32")] static extern bool RemoveWindowSubclass(nint window, WindowProc proc, nuint id);
     [DllImport("comctl32")] static extern nint DefSubclassProc(nint window, uint message, nuint w, nint l);
     [DllImport("shell32", CharSet=CharSet.Unicode)] static extern bool Shell_NotifyIcon(uint operation, ref IconData icon);
-    [DllImport("shell32", CharSet=CharSet.Unicode)] static extern uint ExtractIconEx(string file, int index, nint large, out nint small, uint count);
-    [DllImport("user32")] static extern bool DestroyIcon(nint icon);
+    [DllImport("shell32", CharSet=CharSet.Unicode)] static extern uint ExtractIconEx(string file, int index, out nint large, out nint small, uint count);
+    [DllImport("user32")] static extern nint SendMessage(nint window, uint message, nuint w, nint l);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern uint RegisterWindowMessage(string message);
     [DllImport("user32")] internal static extern bool AllowSetForegroundWindow(uint processId);
     [DllImport("user32")] static extern bool SetForegroundWindow(nint window);

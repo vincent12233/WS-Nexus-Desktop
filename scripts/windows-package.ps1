@@ -33,10 +33,21 @@ try {
     }
     # Verify the official archive before extraction. Device.targets pins both extracted files.
     python -X utf8 next/Device/prepare-node.py $NodeArchive $node
+    $uninstaller = Join-Path $build 'Nexus.Uninstall.exe'
+    $version = ([xml](Get-Content next/Directory.Build.props -Raw)).Project.PropertyGroup.Version
+    $revision = git rev-parse HEAD
+    @"
+using System.Reflection;
+[assembly: AssemblyTitle("WS Nexus Uninstaller")]
+[assembly: AssemblyProduct("WS Nexus")]
+[assembly: AssemblyVersion("$version.0")]
+[assembly: AssemblyInformationalVersion("$version+$revision")]
+"@ | Set-Content "$build\UninstallVersion.cs" -Encoding utf8
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /win32icon:Assets\WSNexus.ico "/out:$uninstaller" scripts\WindowsUninstall.cs "$build\UninstallVersion.cs"
     dotnet publish next/Windows/Nexus.Windows.csproj -c Release -r win-x64 --self-contained true `
-        -p:WindowsAppSDKSelfContained=true -p:DebugType=None "-p:DeviceRuntime=$device" "-p:DeviceNode=$node" -o $publish
+        -p:WindowsAppSDKSelfContained=true -p:DebugType=None "-p:Uninstaller=$uninstaller" "-p:DeviceRuntime=$device" "-p:DeviceNode=$node" -o $publish
 
-    foreach ($item in 'Check-Install.cmd','Device/login.mjs','Device/LICENSES.txt','Device/node.exe','Device/NODE-LICENSE.txt') {
+    foreach ($item in 'Nexus.Uninstall.exe','Check-Install.cmd','Device/login.mjs','Device/LICENSES.txt','Device/node.exe','Device/NODE-LICENSE.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $publish $item) -PathType Leaf)) { throw "Missing $item" }
     }
     python -X utf8 next/tests/windows_package.py $publish

@@ -67,6 +67,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
     private readonly WorkspaceScope scope;
     private AppInstance? instance;
     private TrayIcon? tray;
+    private bool closeToTray = true;
     private CustomerWindow customerWindow = null!;
     private AvatarWindow avatarWindow = null!;
     private DesktopNotices? notices;
@@ -136,6 +137,11 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         window.AppWindow.Closing += OnClosing;
         launchStage = "Window.Activate";
         window.Activate();
+        if (!scope.StartupCheck)
+        {
+            tray = new TrayIcon(window, () => _ = ExitAsync());
+            if (!tray.Installed) window.Title = Title + " · 托盘不可用，关闭时将退出";
+        }
         if (scope.Folder == null)
         {
             try
@@ -491,19 +497,15 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         {
             var wasLocal = localSession;
             localSession = false;
-            if (action == "session.demo") RemoveTray();
+            if (action == "session.demo") closeToTray = true;
             if (wasLocal && notices != null) await notices.ClearAsync();
             else notices?.Routes.Lock();
         }
         else if (action is "session.create" or "session.unlock") localSession = scope.Folder == null;
         else if (action == "desk.alerts")
         {
-            if (result.GetProperty("tray").GetBoolean())
-            {
-                tray ??= new TrayIcon(window, () => _ = ExitAsync());
-                if (!tray.Installed) window.Title = Title + " · 托盘不可用，关闭时将退出";
-            }
-            else RemoveTray();
+            if (localSession || scope.Folder != null)
+                closeToTray = result.GetProperty("windowsCloseToTray").GetBoolean();
             if (localSession && notices != null)
             {
                 // An unavailable Windows notification service must not close customer windows.
@@ -535,7 +537,7 @@ internal sealed partial class DesktopApp : Application, IXamlMetadataProvider
         e.Cancel = true;
         if (closeRequested) return;
         ClearWindows();
-        if (!failed && tray is {Installed:true, EndingSession:false})
+        if (!failed && closeToTray && tray is {Installed:true, EndingSession:false})
         {
             sender.Hide();
             return;

@@ -46,8 +46,33 @@ internal sealed partial class DesktopApp
                 var entry = shell.CreateShortcut(link);
                 entry.TargetPath = path;
                 entry.WorkingDirectory = Path.GetDirectoryName(path);
+                entry.IconLocation = path + ",0";
                 entry.Save();
             },probe);
+    }
+
+    private static void RegisterInstall(string active, string? previous, Version version)
+    {
+        var folder = Path.GetDirectoryName(active)!;
+        string helper = Path.Combine(folder, "Nexus.Uninstall.exe");
+        // Older versions have no uninstaller. Keep the newer helper on rollback.
+        if (!File.Exists(helper) && previous != null)
+            helper = Path.Combine(Path.GetDirectoryName(previous)!, "Nexus.Uninstall.exe");
+        if (!File.Exists(helper)) return;
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+            @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WSNexus-Next");
+        key.SetValue("DisplayName", "WS Nexus");
+        key.SetValue("DisplayVersion", version.ToString(3));
+        key.SetValue("DisplayIcon", "\"" + active + "\",0");
+        key.SetValue("Publisher", "WS Nexus");
+        key.SetValue("InstallLocation", folder);
+        key.SetValue("UninstallString", "\"" + helper + "\"");
+        key.SetValue("NoModify", 1);
+        key.SetValue("NoRepair", 1);
+        key.SetValue("URLInfoAbout", "https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest");
+        key.SetValue("InstallDate", DateTime.Today.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture));
+        var bytes = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+        key.SetValue("EstimatedSize", (int)((bytes + 1023) / 1024));
     }
 
     private static int Setup(bool rollback)
@@ -69,8 +94,15 @@ internal sealed partial class DesktopApp
             var menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
             var setup = Installer(Path.Combine(root,"Programs","WSNexus-Next"),Path.Combine(menu,"WS Nexus.lnk"),
                 exe=>ProbeRelease(exe,null,null));
+            string? previous = rollback ? setup.ActiveTarget() : null;
             var version = setup.Apply(AppContext.BaseDirectory,typeof(DesktopApp).Assembly.GetName().Version!,
                 DesktopSession.SchemaVersion,rollback,Confirm);
+            try { RegisterInstall(setup.ActiveTarget(),previous,version); }
+            catch (Exception)
+            {
+                MessageBox(0,"程序已安装，但未能登记到 Windows 的“安装的应用”。请检查当前用户权限后重新安装。",title,0x30);
+                return 1;
+            }
             MessageBox(0,$"WS Nexus {version.ToString(3)} 已通过检查。\n请从开始菜单打开 WS Nexus。\n日常资料库未修改。",title,0x40);
             return 0;
         }

@@ -11,7 +11,7 @@ import { Page, Tabs, Empty, Pager, CustomerPicker } from './modules.jsx'
 export const defaultLayout={
   start:'home',name:'WS Nexus',admin:'本地工作区',avatar:'',layout:'compact',pins:[],tone:'studio',
   cards:['trend','connections','agenda','summary','inbox','events'],hidden:[],idle:0,
-  notifications:false,tray:false,dock:null,presets:[]
+  notifications:false,tray:false,windowsCloseToTray:true,dock:null,presets:[]
 }
 const sections=[
   ['日常工作','home','chat','groups','customers','tasks','business'],
@@ -338,7 +338,9 @@ export function Preferences({options,configure,go,close,lock,demo,change,appeara
           <label>无操作后自动锁定<select value={draft.idle} onChange={e=>patch({idle:+e.currentTarget.value})}>
             {[0,5,15,30,60].map(n=><option value={n}>{n?n+' 分钟':'不自动锁定'}</option>)}
           </select></label>
-          <div class="field">{check('notifications','在本机显示消息、群组和跟进通知')}{check('tray','关闭窗口时保留在托盘或菜单栏')}</div>
+          <div class="field">{check('notifications','在本机显示消息、群组和跟进通知')}{window.chrome?.webview
+            ? check('windowsCloseToTray','关闭窗口时留在系统托盘，右键图标可完全退出')
+            : check('tray','关闭窗口时保留在菜单栏')}</div>
         </>}
       </div>
       <div class="desk-shortcuts">

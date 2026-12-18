@@ -114,6 +114,7 @@ public static class Desk
         const string open=" FROM ws_task t LEFT JOIN ws_customer c ON c.id=t.customer WHERE t.status='待跟进' AND coalesce(c.archived,0)=0";
         return new {
             origin=sql.Scalar("SELECT origin FROM maintenance_state WHERE id=1"),
+            windowsCloseToTray=sql.Id("SELECT coalesce(json_extract(options,'$.windowsCloseToTray'),1) FROM desk_options WHERE id=1")==1,
             tray=sql.Id("SELECT json_extract(options,'$.tray') FROM desk_options WHERE id=1")==1,
             notifications=sql.Id("SELECT json_extract(options,'$.notifications') FROM desk_options WHERE id=1")==1,
             dueDay=sql.Scalar("""

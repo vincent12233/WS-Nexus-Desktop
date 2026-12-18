@@ -13,7 +13,7 @@ header{background:white;border-bottom:1px solid #e8eaf5}
 .bar,main{max-width:600px;margin:auto;padding:0 18px}
 .bar,.brand,.local,.clear,.pager,.record,h2,.search,footer,.verify{display:flex;align-items:center;gap:9px}
 .bar,.pager,.record{justify-content:space-between}
-.bar{height:64px}.brand{font-weight:730;font-size:18px;letter-spacing:-.3px}
+.bar{height:64px}.brand svg{width:34px;height:34px;padding:3px;border-radius:8px;background:#20294d}.brand{font-weight:730;font-size:18px;letter-spacing:-.3px}
 .local,.clear{font-size:13px;gap:4px}.local{color:#4358c5}.clear{color:#555e7f}
 main{padding-bottom:max(35px,env(safe-area-inset-bottom))}
 nav,.totals{display:flex;gap:4px;background:#e9ecf8;padding:4px;border-radius:15px}

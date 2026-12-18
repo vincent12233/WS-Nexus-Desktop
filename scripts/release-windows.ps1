@@ -65,7 +65,7 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory("$work/input.zip", $app)
     if ((Get-AuthenticodeSignature "$app/Device/node.exe").Status -ne 'Valid') { throw 'Node.js 签名无效。' }
     $changed = @{}
-    foreach ($name in 'Nexus.Windows.exe','Nexus.Windows.dll','Nexus.Core.dll') {
+    foreach ($name in 'Nexus.Windows.exe','Nexus.Windows.dll','Nexus.Core.dll','Nexus.Uninstall.exe') {
         $file = "$app/$name"
         if ((Get-Item $file).VersionInfo.ProductVersion -cne "$version+$commit") { throw "内部版本或提交不符 $name" }
         Set-ProjectSignature $file

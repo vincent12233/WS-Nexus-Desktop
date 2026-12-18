@@ -20,6 +20,7 @@ internal sealed class WindowColors
 
     public WindowColors(Window window, FrameworkElement content, bool? dark = null, bool berry = false)
     {
+        TrayIcon.SetWindowIcons(window);
         bar = window.AppWindow.TitleBar;
         this.content = content;
         settings = ThemeSettings.CreateForWindowId(window.AppWindow.Id);

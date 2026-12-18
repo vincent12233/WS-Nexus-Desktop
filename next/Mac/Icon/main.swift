@@ -1,6 +1,6 @@
 import AppKit
 
-// Render the three paths from Brand in ui/entry.jsx at each native Finder size.
+// Render the three paths from Brand in ui/brand.jsx at each native Finder size.
 let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 for size in [16, 32, 128, 256, 512] {
     for scale in 1...2 {
@@ -10,7 +10,7 @@ for size in [16, 32, 128, 256, 512] {
                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         canvas.translateBy(x: 0, y: CGFloat(n))
         canvas.scaleBy(x: CGFloat(n) / 48, y: -CGFloat(n) / 48)
-        canvas.setFillColor(red: 22/255, green: 27/255, blue: 50/255, alpha: 1)
+        canvas.setFillColor(red: 32/255, green: 41/255, blue: 77/255, alpha: 1)
         canvas.addPath(CGPath(roundedRect: CGRect(x: 4, y: 4, width: 40, height: 40),
                               cornerWidth: 9, cornerHeight: 9, transform: nil))
         canvas.fillPath()

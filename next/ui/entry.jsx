@@ -1,3 +1,4 @@
+import { BrandMark } from './brand.jsx'
 import { useEffect, useState } from 'preact/hooks'
 import { Lock, ArrowRight, Monitor, Phone, Radio } from './icons.js'
 import { FirstRestore } from './maintenance.jsx'
@@ -5,11 +6,7 @@ import { call, lockSession, trial } from './api.js'
 
 export function Brand() {
   return <div class="brand">
-    <svg viewBox="0 0 32 24" aria-hidden="true">
-      <path fill="var(--warm)" d="M16 23 25 1H32L23 23Z"/>
-      <path fill="var(--lilac)" d="M9 1H16L23 23H16Z"/>
-      <path fill="white" d="M0 23 9 1H16L7 23Z"/>
-    </svg><span>WS Nexus</span>
+    <BrandMark/><span>WS Nexus</span>
   </div>
 }
 

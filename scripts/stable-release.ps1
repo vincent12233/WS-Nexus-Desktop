@@ -46,7 +46,7 @@ function Get-ReleasePlan([string]$commit) {
         tag_name = $tag
         target_commitish = $commit
         name = "WS Nexus $version 正式版 · Windows x64"
-        body = "适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先备份资料并完全退出旧版。下载 $stem-Setup.exe，核对 SHA256SUMS.txt 后安装。也可完整解压 ZIP，运行 Install.cmd。项目使用自签名证书并附时间戳，Windows 可能提示未知发布者。请保留系统保护设置。"
+        body = "本版统一应用与系统图标，支持关闭窗口后驻留托盘，在 Windows 设置的「安装的应用」中可查看版本并卸载。适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先备份资料并完全退出旧版。下载 $stem-Setup.exe，核对 SHA256SUMS.txt 后安装。也可完整解压 ZIP，运行 Install.cmd。项目使用自签名证书并附时间戳，Windows 可能提示未知发布者。请保留系统保护设置。"
         draft = $true
         prerelease = $false
     }

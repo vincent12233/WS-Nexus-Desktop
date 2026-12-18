@@ -29,6 +29,7 @@
   <!-- The unpackaged WinUI host looks for the app PRI at the publish root. -->
   <Target Name="PublishApplicationResources" BeforeTargets="ComputeFilesToPublish" Condition="'$(OS)'=='Windows_NT'">
     <ItemGroup>
+      <ResolvedFileToPublish Include="$(Uninstaller)" RelativePath="Nexus.Uninstall.exe" CopyToPublishDirectory="Always" Condition="'$(Uninstaller)'!=''" />
       <ResolvedFileToPublish Include="$(TargetDir)$(AssemblyName).pri" RelativePath="resources.pri" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>

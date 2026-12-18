@@ -3,7 +3,6 @@
 param(
     [Parameter(Mandatory)][long]$ArtifactId,
     [Parameter(Mandatory)][string]$SignTool,
-    [Parameter(Mandatory)][string]$MakeNsis,
     [Parameter(Mandatory)][string]$SevenZip,
     [string]$Python = 'python',
     [switch]$Publish
@@ -11,16 +10,9 @@ param(
 . "$PSScriptRoot/stable-release.ps1"
 if (!$IsWindows) { throw '需要 Windows 发布电脑。' }
 $SignTool = (Resolve-Path $SignTool).Path
-$MakeNsis = (Resolve-Path $MakeNsis).Path
 $SevenZip = (Resolve-Path $SevenZip).Path
 
-function Set-ProjectSignature([string]$file) {
-    if ((Get-AuthenticodeSignature $file).Status -ne 'NotSigned') { throw "拒绝替换已有签名 $file" }
-    & $SignTool sign /fd SHA256 /sha1 $pin.Thumbprint /d "WS Nexus $version" /tr http://timestamp.digicert.com /td SHA256 $file
-    $signed = Get-AuthenticodeSignature $file
-    if ($signed.SignerCertificate.Thumbprint -ne $pin.Thumbprint -or !$signed.TimeStamperCertificate -or
-        $signed.Status -eq 'HashMismatch') { throw "签名或时间戳不符 $file" }
-}
+. "$PSScriptRoot/signpath/verify.ps1"
 
 Push-Location "$PSScriptRoot/.."
 try {
@@ -43,14 +35,14 @@ try {
 
     $artifact = Invoke-RestMethod "$api/actions/artifacts/$ArtifactId" -Headers $headers
     $run = Invoke-RestMethod "$api/actions/runs/$($artifact.workflow_run.id)" -Headers $headers
-    if ($artifact.expired -or $artifact.name -cne 'Build-Windows-X64' -or
+    if ($artifact.expired -or $artifact.name -cne 'Signed-Windows-X64' -or
         $run.head_repository.full_name -cne $repo -or $run.path -cne '.github/workflows/packages.yml' -or
         $run.head_sha -cne $commit -or $run.head_branch -cne 'main' -or
         $run.event -cne 'workflow_dispatch' -or $run.conclusion -cne 'success') {
         throw '只接受当前 main 成功构建的 Windows x64 归档。'
     }
     $work = (New-Item -Type Directory "build/release-$version-$([guid]::NewGuid().ToString('N'))" -Force).FullName
-    $app = "$work/app"
+    $app = "$work/expanded"
     $output = (New-Item -Type Directory "$work/assets").FullName
     $setup = "$output/$stem-Setup.exe"
     $zip = "$output/$stem.zip"
@@ -58,32 +50,25 @@ try {
     if ("sha256:$((Get-FileHash "$work/build.zip").Hash)" -ne $artifact.digest) { throw '构建归档摘要错误。' }
     $archive = [IO.Compression.ZipFile]::OpenRead("$work/build.zip")
     try {
-        if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne "$stem.zip") { throw '构建文件名错误。' }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.Entries[0], "$work/input.zip")
+        if ($archive.Entries.Count -ne 2) { throw '签名归档必须包含安装器和 ZIP。' }
+        foreach ($file in $setup,$zip) {
+            $entry = $archive.GetEntry([IO.Path]::GetFileName($file))
+            if (!$entry) { throw '签名归档文件名错误。' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $file)
+        }
     } finally { $archive.Dispose() }
-    & $Python -X utf8 next/tests/windows_package.py "$work/input.zip"
-    [IO.Compression.ZipFile]::ExtractToDirectory("$work/input.zip", $app)
-    if ((Get-AuthenticodeSignature "$app/Device/node.exe").Status -ne 'Valid') { throw 'Node.js 签名无效。' }
-    $changed = @{}
-    foreach ($name in 'Nexus.Windows.exe','Nexus.Windows.dll','Nexus.Core.dll','Nexus.Uninstall.exe') {
-        $file = "$app/$name"
-        if ((Get-Item $file).VersionInfo.ProductVersion -cne "$version+$commit") { throw "内部版本或提交不符 $name" }
-        Set-ProjectSignature $file
-        $changed[$name] = (Get-FileHash $file).Hash
-    }
-    $index = "$app/Nexus.files.sha256"
-    $rows = Get-Content $index | ForEach-Object {
-        $name = $_.Substring(66)
-        if ($changed.ContainsKey($name)) { "$($changed[$name])  $name" } else { $_ }
-    }
-    [IO.File]::WriteAllText($index, ($rows -join "`n") + "`n", [Text.UTF8Encoding]::new($true))
-    [IO.Compression.ZipFile]::CreateFromDirectory($app, $zip)
+    Assert-SignedProjectFile $setup "$version+$commit" $SignTool
     & $Python -X utf8 next/tests/windows_package.py $zip
-    & $MakeNsis /INPUTCHARSET UTF8 /V2 /WX "/DVERSION=$version" "/DPAYLOAD=$app" "/DOUTPUT=$setup" scripts/windows-setup.nsi
-    Set-ProjectSignature $setup
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $app)
+    if ((Get-AuthenticodeSignature "$app/Device/node.exe").Status -ne 'Valid') { throw 'Node.js 签名无效。' }
+    foreach ($name in $projectBinaries) {
+        Assert-SignedProjectFile "$app/$name" "$version+$commit" $SignTool
+    }
+    foreach ($notice in 'LICENSE.txt','third-party.txt','Fluent-System-Icons-LICENSE.txt','PRIVACY.md') {
+        if (!(Test-Path -LiteralPath "$app/Notices/$notice" -PathType Leaf)) { throw "缺少声明 $notice" }
+    }
     & $SevenZip x $setup "-o$work/extracted" -y
     $extracted = Join-Path "$work/extracted" '$PLUGINSDIR/WSNexus'
-    [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$work/expanded")
     function Get-PayloadHashes([string]$folder) {
         Get-ChildItem $folder -Recurse -File -Force | ForEach-Object {
             "$([IO.Path]::GetRelativePath($folder, $_.FullName)) $((Get-FileHash -LiteralPath $_.FullName).Hash)"

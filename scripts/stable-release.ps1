@@ -46,7 +46,7 @@ function Get-ReleasePlan([string]$commit) {
         tag_name = $tag
         target_commitish = $commit
         name = "WS Nexus $version 正式版 · Windows x64"
-        body = "本版统一应用与系统图标，支持关闭窗口后驻留托盘，在 Windows 设置的「安装的应用」中可查看版本并卸载。适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先备份资料并完全退出旧版。下载 $stem-Setup.exe，核对 SHA256SUMS.txt 后安装。也可完整解压 ZIP，运行 Install.cmd。项目使用自签名证书并附时间戳，Windows 可能提示未知发布者。请保留系统保护设置。"
+        body = "WS Nexus 客户工作台支持消息、群组和客户资料管理。适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请备份资料并完全退出旧版，下载 $stem-Setup.exe，核对 SHA256SUMS.txt 和数字签名后安装。也可完整解压 ZIP，运行 Install.cmd。`n`n[Code signing policy](https://github.com/$repo/blob/$commit/docs/CODE_SIGNING.md) · [隐私政策](https://github.com/$repo/blob/$commit/docs/PRIVACY.md)`n`nFree code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)"
         draft = $true
         prerelease = $false
     }
@@ -59,7 +59,7 @@ function Get-ReleaseProof($plan, $draft) {
     $stem = 'WS-Nexus-' + $plan.tag_name.Substring(1) + '-Windows-x64'
     $names = @("$stem-Setup.exe", "$stem.zip", 'SHA256SUMS.txt')
     if ($draft.assets.Count -ne $names.Count) { throw '发布附件数量错误。' }
-    $lines = @('WS-Nexus-Desktop/stable/v1', $repo, $draft.id, $plan.tag_name, $plan.target_commitish)
+    $lines = @('WS-Nexus-Desktop/stable/signpath/v2', $repo, $draft.id, $plan.tag_name, $plan.target_commitish)
     foreach ($name in $names) {
         $items = @($draft.assets | Where-Object { $_.name -ceq $name })
         if ($items.Count -ne 1 -or $items[0].state -cne 'uploaded' -or

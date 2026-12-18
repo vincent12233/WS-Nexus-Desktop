@@ -50,6 +50,9 @@ using System.Reflection;
     foreach ($item in 'Nexus.Uninstall.exe','Check-Install.cmd','Device/login.mjs','Device/LICENSES.txt','Device/node.exe','Device/NODE-LICENSE.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $publish $item) -PathType Leaf)) { throw "Missing $item" }
     }
+    [void][IO.Directory]::CreateDirectory("$publish/Notices")
+    Copy-Item LICENSE "$publish/Notices/LICENSE.txt"
+    Copy-Item Assets/Fluent-System-Icons-LICENSE.txt,next/ui/third-party.txt,docs/PRIVACY.md "$publish/Notices/"
     python -X utf8 next/tests/windows_package.py $publish
     $version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $publish 'Nexus.Windows.dll')).Version.ToString(3)
     $name = "WS-Nexus-$version-Windows-x64.zip"

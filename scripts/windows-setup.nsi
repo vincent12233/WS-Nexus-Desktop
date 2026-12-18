@@ -11,7 +11,7 @@ CRCCheck force
 AutoCloseWindow true
 LoadLanguageFile "${NSISDIR}\Contrib\Language files\SimpChinese.nlf"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}+${REVISION}"
 VIAddVersionKey "ProductName" "WS Nexus"
 VIAddVersionKey "FileDescription" "WS Nexus Windows x64 安装程序"
 VIAddVersionKey "FileVersion" "${VERSION}"

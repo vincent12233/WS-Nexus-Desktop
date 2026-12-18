@@ -7,7 +7,12 @@ on:
         description: 选择要构建的平台
         options: [all, macOS, Windows, Apple, Intel]
         default: Windows
+      signpath:
+        type: boolean
+        description: 仅限获批后的 Windows 正式签名，需分别批准程序和安装器
+        default: false
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -25,8 +30,18 @@ jobs:
             inputs.platforms == 'macOS' && '["macos-26","macos-15-intel"]' ||
             '["windows-2025","macos-26","macos-15-intel"]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: ${{ inputs.signpath && 165 || 35 }}
     steps:
+      - if: inputs.signpath
+        shell: pwsh
+        env:
+          PLATFORM: ${{ inputs.platforms }}
+          CONFIGURED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_POLICY_SLUG != '' && secrets.SIGNPATH_API_TOKEN != '' }}
+        run: |
+          if ($env:PLATFORM -cne 'Windows' -or $env:CONFIGURED -ne 'true' -or
+              $env:GITHUB_REPOSITORY -cne 'vincent12233/WS-Nexus-Desktop') {
+            throw 'SignPath requires Windows and an approved, configured project.'
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -49,12 +64,82 @@ jobs:
       - if: runner.os == 'macOS'
         run: bash scripts/macos-package.sh
       - run: npm --prefix next/ui test
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: inputs.signpath == false
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Build-${{ runner.os }}-${{ runner.arch }}
           path: |
             dist/*-Windows-x64.zip
             dist/*-macOS-*.dmg
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+      - if: inputs.signpath && runner.os == 'Windows'
+        id: prepare
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/signpath/package.ps1 Prepare
+      - if: inputs.signpath && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: app
+        with:
+          name: Unsigned-app
+          path: |
+            build/windows/Nexus.Windows.exe
+            build/windows/Nexus.Windows.dll
+            build/windows/Nexus.Core.dll
+            build/windows/Nexus.Uninstall.exe
+          if-no-files-found: error
+          retention-days: 1
+      - if: inputs.signpath && runner.os == 'Windows'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: windows-binaries
+          github-artifact-id: ${{ steps.app.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.prepare.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/signed-app
+      - if: inputs.signpath && runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/signpath/package.ps1 Installer
+      - if: inputs.signpath && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: setup
+        with:
+          name: Unsigned-setup
+          path: build/Setup.exe
+          if-no-files-found: error
+          retention-days: 1
+      - if: inputs.signpath && runner.os == 'Windows'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: windows-setup
+          github-artifact-id: ${{ steps.setup.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.prepare.outputs.version }}"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/signed-setup
+      - if: inputs.signpath && runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/signpath/package.ps1 Finish
+      - if: inputs.signpath && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Signed-Windows-X64
+          path: build/final/*
           compression-level: 0
           if-no-files-found: error
           retention-days: 7

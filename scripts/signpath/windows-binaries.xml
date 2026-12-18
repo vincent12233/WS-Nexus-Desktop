@@ -1,0 +1,16 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file-set product-name="WS Nexus" product-version="${version}">
+      <include path="Nexus.Windows.exe" />
+      <include path="Nexus.Windows.dll" />
+      <include path="Nexus.Core.dll" />
+      <include path="Nexus.Uninstall.exe" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

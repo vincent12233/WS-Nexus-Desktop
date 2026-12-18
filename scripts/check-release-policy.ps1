@@ -7,6 +7,38 @@ function Assert-Blocked([scriptblock]$action) {
     throw "未拦截 $action"
 }
 
+. "$PSScriptRoot/signpath/verify.ps1"
+foreach ($config in 'windows-binaries','windows-setup') {
+    $expected = if ($config -eq 'windows-binaries') { $projectBinaries } else { 'Setup.exe' }
+    [xml]$xml = Get-Content "$PSScriptRoot/signpath/$config.xml" -Raw
+    $set = $xml.'artifact-configuration'.'zip-file'.'pe-file-set'
+    if ($set.'product-name' -cne 'WS Nexus' -or $set.'product-version' -cne '${version}' -or
+        (Compare-Object @($expected) @($set.include.path) -CaseSensitive) -or
+        $null -eq $set.'for-each'.'authenticode-sign') {
+        throw "Invalid signing configuration: $config"
+    }
+}
+function New-SignerExample {
+    $signer = [pscustomobject]@{ Subject='CN=SignPath Foundation'; Issuer='CN=Issuer' }
+    $signer | Add-Member -MemberType ScriptMethod -Name GetNameInfo -Value { $this.Subject.Substring(3) }
+    return @{ Status='Valid'; SignatureType='Authenticode'; TimeStamperCertificate=$true; SignerCertificate=$signer }
+}
+Assert-FoundationSigner (New-SignerExample)
+foreach ($status in 'NotSigned','NotTrusted','UnknownError','HashMismatch') {
+    $example = New-SignerExample
+    $example.Status = $status
+    Assert-Blocked { Assert-FoundationSigner $example }
+}
+$example = New-SignerExample
+$example.TimeStamperCertificate = $null
+Assert-Blocked { Assert-FoundationSigner $example }
+$example = New-SignerExample
+$example.SignerCertificate.Subject = 'CN=Another publisher'
+Assert-Blocked { Assert-FoundationSigner $example }
+$example = New-SignerExample
+$example.SignerCertificate.Issuer = $example.SignerCertificate.Subject
+Assert-Blocked { Assert-FoundationSigner $example }
+
 $version = Get-StableVersion
 Assert-NewVersion '0.10.0' 'v0.9.10'
 foreach ($bad in '0.2.27','0.2.26','0.2.28-rc.1','0.2.28-alpha','0.2.28-beta','0.2.28-test',

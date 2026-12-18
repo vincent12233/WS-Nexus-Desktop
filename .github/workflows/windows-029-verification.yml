@@ -2,6 +2,8 @@ name: Verify Windows 0.2.29 runtime
 on:
   push:
     branches: [qa/windows-029-c0a9944]
+    paths:
+      - .github/workflows/windows-029-verification.yml
 permissions:
   actions: read
   contents: read
@@ -68,7 +70,8 @@ jobs:
               $exe = "$env:QA/Setup.exe"
               New-WindowsSetup $compiler $app $exe '0.2.29' $env:SOURCE
               Assert-InstallerPayload (Resolve-ReleaseTool '' '7z.exe' @("$env:ProgramFiles/7-Zip/7z.exe")) $exe $app $env:QA
-              # Only click fixed buttons in the test application's own dialog on this disposable machine.
+              Write-Host "::notice::NSIS and ZIP payload match"
+            # Only click fixed buttons in the test application's own dialog on this disposable machine.
               Add-Type -TypeDefinition @'
           using System;
           using System.Runtime.InteropServices;
@@ -82,13 +85,13 @@ jobs:
           }
           '@
               function Confirm-TestDialog($child, $title, $id) {
-                  $until = [datetime]::UtcNow.AddSeconds(170)
+                  $until = [datetime]::UtcNow.AddSeconds($(if ($id -eq 6) { 25 } else { 165 }))
                   while ([datetime]::UtcNow -lt $until -and !$child.HasExited) {
                       $child.Refresh()
                       if ($child.MainWindowTitle -ceq $title -and [TestDialog]::Click($child.MainWindowHandle, $id)) { return }
                       Start-Sleep -Milliseconds 300
                   }
-                  throw "Missing dialog $title ($id)"
+                  throw "Missing dialog $title ($id) handle $($child.MainWindowHandle) title $($child.MainWindowTitle) exit $($child.HasExited)"
               }
               $phase = 'run NSIS'
               $setup = Start-Process $exe -PassThru

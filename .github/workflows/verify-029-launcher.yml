@@ -1,0 +1,43 @@
+name: Check Windows 0.2.29 launcher
+on:
+  push:
+    branches: [qa/windows-029-c0a9944]
+    paths:
+      - 'verification/Publish-0.2.29/**'
+      - '.github/workflows/verify-029-launcher.yml'
+permissions:
+  contents: read
+jobs:
+  local-launcher:
+    runs-on: windows-2025
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test double click from another directory, missing files, missing certificate and exit codes
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          if (Test-Path 'Cert:\CurrentUser\My\47048BB9933E4D58DCF1555D61417AA4B20528AD') { throw 'Only run without a release certificate' }
+          $test = New-Item -ItemType Directory "$env:RUNNER_TEMP/下载 测试"
+          $name = 'Publish-WS-Nexus-0.2.29'
+          $cmd = Join-Path $test "$name.cmd"
+          $script = Join-Path $test "$name.ps1"
+          Copy-Item -LiteralPath "verification/Publish-0.2.29/$name.cmd" -Destination $cmd
+          function Test-Launcher($expected, $phrase) {
+            $result = & cmd.exe /d /c "call `"$cmd`" <nul 2>&1"
+            $actual = $LASTEXITCODE
+            if ($actual -ne $expected -or ($result -join ' ') -notlike "*$phrase*") {
+              Write-Host "::error::Expected $expected and $phrase, got $actual and $($result -join ' ')"
+              throw 'Launcher failed'
+            }
+            Write-Host "::notice::Matched $phrase with exit $actual"
+          }
+          Test-Launcher 2 '请完整解压'
+          Copy-Item -LiteralPath "verification/Publish-0.2.29/$name.ps1" -Destination $script
+          Test-Launcher 1 '当前 Windows 用户没有原签名私钥'
+          Set-Content -LiteralPath $script -Value 'Write-Host "fixture failure"; exit 7'
+          Test-Launcher 7 'fixture failure'
+          Set-Content -LiteralPath $script -Value 'Write-Host "fixture success"; exit 0'
+          Test-Launcher 0 'fixture success'

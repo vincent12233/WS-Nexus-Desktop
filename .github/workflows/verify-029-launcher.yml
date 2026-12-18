@@ -7,10 +7,11 @@ on:
       - '.github/workflows/verify-029-launcher.yml'
 permissions:
   contents: read
+  actions: read
 jobs:
   local-launcher:
     runs-on: windows-2025
-    timeout-minutes: 4
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,16 +29,71 @@ jobs:
           function Test-Launcher($expected, $phrase) {
             $result = & cmd.exe /d /c "call `"$cmd`" <nul 2>&1"
             $actual = $LASTEXITCODE
-            if ($actual -ne $expected -or ($result -join ' ') -notlike "*$phrase*") {
+            if (($result -join ' ') -like '*not recognized*' -or $actual -ne $expected -or ($result -join ' ') -notlike "*$phrase*") {
               Write-Host "::error::Expected $expected and $phrase, got $actual and $($result -join ' ')"
               throw 'Launcher failed'
             }
             Write-Host "::notice::Matched $phrase with exit $actual"
           }
-          Test-Launcher 2 '请完整解压'
+          Test-Launcher 2 'Extract all files'
           Copy-Item -LiteralPath "verification/Publish-0.2.29/$name.ps1" -Destination $script
+          Test-Launcher 2 'Extract all files'
+          Copy-Item -LiteralPath "verification/Publish-0.2.29/PublishTools.ps1" -Destination $test
           Test-Launcher 1 '当前 Windows 用户没有原签名私钥'
           Set-Content -LiteralPath $script -Value 'Write-Host "fixture failure"; exit 7'
           Test-Launcher 7 'fixture failure'
           Set-Content -LiteralPath $script -Value 'Write-Host "fixture success"; exit 0'
           Test-Launcher 0 'fixture success'
+
+      - name: Download the pinned application for read-only packaging checks
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{Authorization = "Bearer $env:GH_TOKEN"}
+          $qa = (New-Item -ItemType Directory "$env:RUNNER_TEMP/ws029").FullName
+          "QA=$qa" >> $env:GITHUB_ENV
+          Invoke-WebRequest 'https://api.github.com/repos/vincent12233/WS-Nexus-Desktop/actions/artifacts/17207196096/zip' -Headers $headers -OutFile "$qa/input.zip"
+          if ((Get-FileHash "$qa/input.zip").Hash -ne 'd1221a0fe75c3bab29a50d56ad719268a28fb0e3b70df1aaf9d5327027cd3054') { throw 'Invalid build' }
+          [IO.Compression.ZipFile]::ExtractToDirectory("$qa/input.zip","$qa/build")
+      - name: Exercise installed SDK and portable fallback, sign only a disposable fixture and verify the actual package
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = 'installed tools'
+          try {
+            . ./verification/Publish-0.2.29/PublishTools.ps1
+            . ./scripts/windows-installer.ps1
+            . ./scripts/signpath/verify.ps1
+            $local = Get-PublishTools
+            Write-Host "::notice::Resolved local SignTool $($local.SignTool)"
+            $stage = 'portable tools'
+            $tools = Get-PublishTools -PortableOnly
+            $sign = Resolve-ReleaseTool $tools.SignTool 'signtool.exe'
+            $seven = Resolve-ReleaseTool $tools.SevenZip '7z.exe'
+            $py = Resolve-ReleaseTool $tools.Python 'python.exe'
+            $stage = 'Microsoft signature'
+            & $sign verify /pa $sign
+            $stage = 'sign synthetic fixture'
+            $test = "$env:QA/test.exe"
+            Set-Content "$env:QA/test.cs" -Value 'class Fixture { static void Main() {} }'
+            & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo "/out:$test" "$env:QA/test.cs"
+            $example = New-SelfSignedCertificate -Subject 'CN=Disposable QA Fixture' -Type CodeSigningCert -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddHours(1)
+            & $sign sign /fd SHA256 /sha1 $example.Thumbprint $test
+            $signed = Get-AuthenticodeSignature $test
+            if ($signed.SignerCertificate.Thumbprint -ne $example.Thumbprint -or $signed.Status -eq 'HashMismatch') { throw 'Test signature missing' }
+            Write-Host '::notice::Microsoft SignTool verified and signed disposable fixture successfully.'
+            $stage = 'verify v0.2.29 payload'
+            $zip = "$env:QA/build/WS-Nexus-0.2.29-Windows-x64.zip"
+            & $py -X utf8 next/tests/windows_package.py $zip
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$env:QA/app")
+            $stage = 'compile NSIS'
+            $nsis = Get-ReleaseNSIS '' $env:QA
+            New-WindowsSetup $nsis "$env:QA/app" "$env:QA/Setup.exe" '0.2.29' 'c0a994401d376fc5ebf6b69da3ab8a0a829043d0'
+            $stage = 'extract and compare'
+            Assert-InstallerPayload $seven "$env:QA/Setup.exe" "$env:QA/app" $env:QA
+            Write-Host '::notice::Portable Python and 7-Zip passed Windows package and NSIS checks for 0.2.29.'
+          } catch {
+            Write-Host "::error title=Tool verification::$stage line $($_.InvocationInfo.ScriptLineNumber) $($_.Exception.Message.Split([char]10)[0])"
+            throw
+          }

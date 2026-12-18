@@ -4,6 +4,7 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows) { throw '请在原 Windows 11 x64 签名发布机运行。' }
+. "$PSScriptRoot/PublishTools.ps1"
 $repo = 'vincent12233/WS-Nexus-Desktop'
 $commit = 'c0a994401d376fc5ebf6b69da3ab8a0a829043d0'
 $artifact = [long]'17207196096'
@@ -17,7 +18,7 @@ $held = $false
 try {
 try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
 if (!$held) { throw '已有发布窗口在运行，请查看原窗口，勿重复提交。' }
-Write-Host '[1/4] 正在检查本机环境与原项目证书。'
+Write-Host '[1/5] 正在检查本机环境与原项目证书。'
 if (![Environment]::UserInteractive -or [Environment]::OSVersion.Version.Build -lt 22621 -or
     [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
     throw '请在 Windows 11 x64（22621 或以上）桌面上启动。'
@@ -29,17 +30,19 @@ if (!(Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue
 $cert = Get-Item 'Cert:\CurrentUser\My\47048BB9933E4D58DCF1555D61417AA4B20528AD' -ErrorAction SilentlyContinue
 if (!$cert -or !$cert.HasPrivateKey) { throw '当前 Windows 用户没有原签名私钥。请使用签发 v0.2.28 的电脑和原 Windows 用户。请勿上传私钥。' }
 if ($cert.NotAfter -lt (Get-Date) -or $cert.NotBefore -gt (Get-Date)) { throw '项目证书不在有效期内，请检查电脑时间和证书有效期。' }
-Write-Host "[2/4] 将在新目录 $folder 核对源码、签名、验收并发布 $tag。"
+Write-Host '[2/5] 正在查找签名和验收工具。缺少的工具将下载到本次运行的临时目录。'
+$tools = Get-PublishTools
+Write-Host "[3/5] 将在新目录 $folder 核对源码、签名、验收并发布 $tag。"
 git clone --single-branch --branch main --depth 1 "https://github.com/$repo.git" $folder
 Push-Location -LiteralPath $folder
 try {
     if ((git rev-parse HEAD) -cne $commit -or (git status --porcelain)) { throw '源码有变化，未运行签名脚本。请核对 main 和构建来源。' }
-    Write-Host '[3/4] 正在执行原签名机发布流程。请等待应用验收窗口自行结束。'
-    & ./scripts/release-windows.ps1 -ArtifactId $artifact -Publish
+    Write-Host '[4/5] 正在执行原签名机发布流程。请等待应用验收窗口自行结束。'
+    & ./scripts/release-windows.ps1 -ArtifactId $artifact @tools -Publish
     $output = @(Get-ChildItem -LiteralPath ./build -Directory -Filter 'release-0.2.29-*')
     if ($output.Count -ne 1) { throw '请核对本机生成的安装文件。' }
     $assets = Join-Path $output[0].FullName 'assets'
-    Write-Host '[4/4] 等待正式发布并核对三个公开附件。如网络中断，请先检查 GitHub，勿重复提交。'
+    Write-Host '[5/5] 等待正式发布并核对三个公开附件。如网络中断，请先检查 GitHub，勿重复提交。'
     $latest = $null
     for ($i=0; $i -lt 30; $i++) {
         Start-Sleep -Seconds 15

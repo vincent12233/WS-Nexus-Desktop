@@ -90,7 +90,7 @@ function Get-PublishTools([string]$TempDirectory) {
 }
 
 # Only download the three canonical public URLs. The release token never goes to the CDN.
-function Get-VerifiedReleaseFiles($Release, [string]$LocalAssets, [string]$Destination) {
+function Get-VerifiedReleaseFiles($Release, [string]$LocalAssets, [string]$Destination, [string[]]$Cache = @()) {
     $stem = 'WS-Nexus-0.2.30-Windows-x64'
     $tag = 'v0.2.30'
     if ($Release.tag_name -cne $tag -or $Release.draft -or $Release.prerelease -or $Release.assets.Count -ne 3) {
@@ -105,7 +105,20 @@ function Get-VerifiedReleaseFiles($Release, [string]$LocalAssets, [string]$Desti
         if ($LocalAssets -and (Get-FileHash -LiteralPath (Join-Path $LocalAssets $name)).Hash -ne $hash) {
             throw "公开附件与本机签名文件不符 $name"
         }
-        Get-PinnedDownload $url (Join-Path $Destination $name) $hash
+        $file = Join-Path $Destination $name
+        $copied = $false
+        foreach ($dir in $Cache) {
+            $candidate = Join-Path $dir $name
+            if (![IO.File]::Exists($candidate)) { continue }
+            Assert-UpgradePath $candidate
+            if ((Get-FileHash -LiteralPath $candidate).Hash -ne $hash) { continue }
+            [IO.File]::Copy($candidate, $file, $false)
+            Assert-UpgradeHash $file $hash
+            Write-Host "已按公开摘要核对本机附件 $name"
+            $copied = $true
+            break
+        }
+        if (!$copied) { Get-PinnedDownload $url $file $hash }
         if ($name -ceq "$stem-Setup.exe") { $setupHash = $hash }
     }
     return $setupHash

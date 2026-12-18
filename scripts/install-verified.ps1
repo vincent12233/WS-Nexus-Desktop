@@ -47,6 +47,33 @@ function Get-UpgradePaths {
     }
 }
 
+# The ec52a24 desktop fix was signed on the workstation. Only four PE hashes
+# change with its timestamp. Pin all paths and the other 529 hashes before use.
+function Assert-LocalFix([string]$Folder,[string]$Version,[string]$Digest) {
+    $index = Join-Path $Folder 'Nexus.files.sha256'
+    $files = [IO.File]::ReadAllLines($index)
+    if ($files.Count -ne 533) { throw '修复版文件清单数量不符。' }
+    $signed = 'Nexus.Windows.exe','Nexus.Windows.dll','Nexus.Core.dll','Nexus.Uninstall.exe'
+    $lines = foreach ($line in $files) {
+        if ($line -cnotmatch '\A[A-F0-9]{64}  .+\z') { throw '修复版文件清单格式错误。' }
+        if ($line.Substring(66) -cin $signed) { ('0' * 64) + $line.Substring(64) } else { $line }
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($lines -join "`n")
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -cne
+        'C849DEA0163C1F102F9A6FDE2C6F6DEE7313EC0810E9A9BCCFA8737D13420677') {
+        throw '文件清单与 ec52a24 修复版不符，停止升级。'
+    }
+    foreach ($line in $files) {
+        $name = $line.Substring(66)
+        $file = Join-Path $Folder $name
+        Assert-UpgradeHash $file $line.Substring(0,64)
+        if ($name -cin $signed -and (Get-UpgradeVersion $file) -cne $Version) {
+            throw "修复版签名文件的版本不符。$name"
+        }
+    }
+    Assert-UpgradeHash $index $Digest
+}
+
 function Get-UpgradeInstallation($Paths) {
     Assert-UpgradePath $Paths.Link
     if (![IO.File]::Exists($Paths.Link)) { throw '找不到开始菜单的 WS Nexus 快捷方式，请核对原安装用户。' }
@@ -62,11 +89,13 @@ function Get-UpgradeInstallation($Paths) {
     Assert-UpgradePath $stamp
     $record = [IO.File]::ReadAllText($stamp) | ConvertFrom-Json
     if ($record.Schema -ne 12 -or $record.Version -notin '0.2.29.0','0.2.30.0' -or $record.Digest -cnotmatch '\A[0-9A-F]{64}\z') {
-        throw '只支持原正式版 0.2.29 升级到 0.2.30，资料库格式须为 v12。'
+        throw '仅支持已验证的 0.2.29 或 0.2.30 安装，资料库格式须为 v12。'
     }
     Assert-UpgradeHash (Join-Path $folder 'Nexus.files.sha256') $record.Digest
     $version = Get-UpgradeVersion $target
-    if ($record.Version -eq '0.2.29.0') {
+    if ($record.Version -eq '0.2.29.0' -and $version -ceq '0.2.29+ec52a245f5324fd98eaa800e7d9742fe39342a76') {
+        Assert-LocalFix $folder $version $record.Digest
+    } elseif ($record.Version -eq '0.2.29.0') {
         if ($record.Digest -cne 'DD34DFD8325E987C7ABDD2B6118BB4AF9F86D0819F4482BE02AD9B252ADB7DB2' -or
             $version -cne '0.2.29+c0a994401d376fc5ebf6b69da3ab8a0a829043d0') { throw '需要原正式版 0.2.29，当前安装与原版不符。' }
         Assert-UpgradeHash $target 'D28267CFFFE35C4C607E6F03C75504EE30FC45D38C41A44B0BDD1CBE63865EA3'

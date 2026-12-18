@@ -26,6 +26,10 @@ pwsh -NoProfile -File ./scripts/publish-and-upgrade.ps1 -ArtifactId <数字归�
 
 升级在当前用户的电脑上进行。脚本会将加密主库副本保存至 `%LOCALAPPDATA%\WSNexus-Upgrade-Backups`，不复制配对文件。请在安装器中确认升级，等脚本核对程序、回退记录及升级前后的主库摘要后再打开软件。取消安装不会撤销已完成的公开发布。
 
+#### v0.2.30 发布后单独升级
+
+如果发布已成功但安装预检遇到之前签名的 `ec52a24` 修复版，请从托盘完全退出，使用 `pwsh -NoProfile -File ./scripts/upgrade-0.2.30.ps1`。可附加 `-PreviousCheckout <原签名目录>`，复用已通过公开摘要核对的附件。脚本只安装指向指定提交的最新正式版，不发起签名或发布。它核对旧版的项目签名、时间戳、文件清单与程序版本，在本机保存加密库副本后启动安装器。
+
 ### v0.2.30 以后的版本使用 SignPath
 
 免费签名申请须经 SignPath Foundation 审核。未获批或无法验证签名时停止发布，不回退到项目自签名。保留已发布的历史附件。[Code signing policy](CODE_SIGNING.md) · [隐私政策](PRIVACY.md)

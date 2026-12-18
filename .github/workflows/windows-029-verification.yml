@@ -47,18 +47,97 @@ jobs:
           python -X utf8 next/tests/windows_package.py "$env:QA/check.zip"
           [IO.Compression.ZipFile]::ExtractToDirectory("$env:QA/check.zip","$env:QA/app")
           Write-Host "::notice::Build $([Environment]::OSVersion.Version) interactive $([Environment]::UserInteractive)"
-      - name: Launch the app, open the demo, exercise SQLCipher backup and restore
+      - name: Run NSIS setup, verify the installed app and Start menu, then uninstall on the test VM
         shell: pwsh
         run: |
-          $id = [DateTime]::UtcNow.Ticks.ToString()
-          $q = @{ WSNEXUS_QA_ONLY='1'; WSNEXUS_CHECK_ID=$id; WSNEXUS_INSTALL_PROBE=$id; TEMP=$env:QA; TMP=$env:QA }
-          $p = Start-Process "$env:QA/app/Nexus.Windows.exe" -ArgumentList '--check-startup' -WorkingDirectory "$env:QA/app" -Environment $q -PassThru
-          if (!$p.WaitForExit(150000)) { Write-Host "::error::Startup timed out"; throw 'Timeout' }
-          $report = "$env:QA/WS-Nexus-probe-$id.json"
-          if (!(Test-Path $report)) { Write-Host "::error::No probe report, exit $($p.ExitCode)"; throw 'No report' }
-          $r = Get-Content $report -Raw | ConvertFrom-Json
-          Write-Host "::notice::App $($r.version) WebView2 $($r.webView) schema $($r.schema) exit $($p.ExitCode) $($r.launchError)"
-          if ($p.ExitCode -ne 0 -or $r.code -ne 0 -or $r.schema -ne 12 -or $r.version -cne '0.2.29.0' -or !$r.webView) { throw 'Startup failed' }
-      - name: Check installed copies, real shortcuts, damage detection, switch and rollback
-        shell: pwsh
-        run: ./scripts/check-windows-install.ps1 "$env:QA/app"
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $phase = 'isolation'
+          try {
+              if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+                  $env:GITHUB_REF -ne 'refs/heads/qa/windows-029-c0a9944' -or ![Environment]::UserInteractive) { throw 'Requires an interactive disposable GitHub VM' }
+              $root = Join-Path $env:LOCALAPPDATA 'Programs/WSNexus-Next'
+              $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'WS Nexus.lnk'
+              $reg = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/WSNexus-Next'
+              if ((Test-Path $root) -or (Test-Path $link) -or (Test-Path $reg)) { throw 'VM is not clean' }
+              $phase = 'build NSIS'
+              . ./scripts/signpath/verify.ps1
+              . ./scripts/windows-installer.ps1
+              $compiler = Get-ReleaseNSIS '' $env:QA
+              $app = "$env:QA/app"
+              $exe = "$env:QA/Setup.exe"
+              New-WindowsSetup $compiler $app $exe '0.2.29' $env:SOURCE
+              Assert-InstallerPayload (Resolve-ReleaseTool '' '7z.exe' @("$env:ProgramFiles/7-Zip/7z.exe")) $exe $app $env:QA
+              # Only click fixed buttons in the test application's own dialog on this disposable machine.
+              Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class TestDialog {
+              [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+              [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
+              public static bool Click(IntPtr dialog, int id) {
+                  var button = GetDlgItem(dialog, id);
+                  return button != IntPtr.Zero && PostMessageW(button, 0xf5, IntPtr.Zero, IntPtr.Zero);
+              }
+          }
+          '@
+              function Confirm-TestDialog($child, $title, $id) {
+                  $until = [datetime]::UtcNow.AddSeconds(170)
+                  while ([datetime]::UtcNow -lt $until -and !$child.HasExited) {
+                      $child.Refresh()
+                      if ($child.MainWindowTitle -ceq $title -and [TestDialog]::Click($child.MainWindowHandle, $id)) { return }
+                      Start-Sleep -Milliseconds 300
+                  }
+                  throw "Missing dialog $title ($id)"
+              }
+              $phase = 'run NSIS'
+              $setup = Start-Process $exe -PassThru
+              $limit = [datetime]::UtcNow.AddSeconds(90)
+              $child = $null
+              while (!$child -and !$setup.HasExited -and [datetime]::UtcNow -lt $limit) {
+                  Start-Sleep -Milliseconds 600
+                  $info = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($setup.Id) AND Name='Nexus.Windows.exe'"
+                  if ($info) { $child = Get-Process -Id $info.ProcessId }
+              }
+              if (!$child -or (Get-FileHash $child.Path).Hash -ne (Get-FileHash "$app/Nexus.Windows.exe").Hash) { throw 'Unexpected installer child' }
+              $phase = 'confirm NSIS installation'
+              Confirm-TestDialog $child 'WS Nexus · 安装或升级' 6
+              $phase = 'installation result'
+              Confirm-TestDialog $child 'WS Nexus · 安装或升级' 1
+              if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0 -or !$child.HasExited -or $child.ExitCode -ne 0) { throw 'Setup failed' }
+              $phase = 'validate Start menu shortcut and installed files'
+              $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+              $target = $shortcut.TargetPath
+              $directory = Split-Path $target
+              $record = Get-ItemProperty $reg
+              if ($record.DisplayVersion -ne '0.2.29' -or $directory -ne $record.InstallLocation -or (Split-Path $directory) -ne $root -or
+                  $target -ne (Join-Path $directory 'Nexus.Windows.exe')) { throw 'Invalid registration or shortcut' }
+              $n = 0
+              foreach ($file in Get-ChildItem $app -Recurse -File) {
+                  $rel = [IO.Path]::GetRelativePath($app, $file.FullName)
+                  if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash (Join-Path $directory $rel)).Hash) { throw "Changed file $rel" }
+                  $n++
+              }
+              Write-Host "::notice::Setup.exe installed and registered v0.2.29. Verified Start menu target and $n files."
+              $phase = 'check installed device runtime'
+              & "$directory/Device/node.exe" --check "$directory/Device/login.mjs"
+              $phase = 'launch installed desktop app'
+              $id = [DateTime]::UtcNow.Ticks.ToString()
+              $q = @{ WSNEXUS_QA_ONLY='1'; WSNEXUS_CHECK_ID=$id; WSNEXUS_INSTALL_PROBE=$id; TEMP=$env:QA; TMP=$env:QA }
+              $process = Start-Process $target -WorkingDirectory $directory -ArgumentList '--check-startup' -Environment $q -PassThru
+              if (!$process.WaitForExit(150000) -or $process.ExitCode -ne 0) { throw "Installed app startup failure $($process.ExitCode)" }
+              $r = Get-Content "$env:QA/WS-Nexus-probe-$id.json" -Raw | ConvertFrom-Json
+              if ($r.code -ne 0 -or $r.schema -ne 12 -or $r.version -cne '0.2.29.0' -or !$r.webView) { throw 'Installed app self-test failed' }
+              Write-Host "::notice::Installed app $($r.version) loaded WebView2 $($r.webView), schema $($r.schema), backup and recovery passed."
+              $phase = 'uninstall from test VM'
+              $remove = Join-Path $directory 'Nexus.Uninstall.exe'
+              if ($record.UninstallString -ne ('"'+$remove+'"')) { throw 'Unexpected registered uninstall command' }
+              $uninstaller = Start-Process $remove -PassThru
+              Confirm-TestDialog $uninstaller '卸载 WS Nexus' 6
+              Confirm-TestDialog $uninstaller '卸载 WS Nexus' 1
+              if (!$uninstaller.WaitForExit(20000) -or $uninstaller.ExitCode -ne 0 -or (Test-Path $link) -or (Test-Path $target) -or (Test-Path $reg)) { throw 'Removal failed' }
+              Write-Host '::notice::Uninstall verified on the disposable VM.'
+          } catch {
+              Write-Host "::error title=Setup QA::$phase (line $($_.InvocationInfo.ScriptLineNumber)): $($_.Exception.Message.Split([char]10)[0])"
+              throw
+          }

@@ -1,4 +1,4 @@
-# WS Nexus 0.2.30 工作台（开发中）
+# WS Nexus 0.2.32 工作台
 
 [0.2.27 工作台与发布候选验收](../docs/next/recovery-0.2.27.md) · [0.2.25 私聊在线回应](../docs/next/reactions-0.2.25.md) · [0.2.24 在线编辑和撤回私聊](../docs/next/outbound-0.2.24.md) · [0.2.23 私聊编辑与撤回同步](../docs/next/changes-0.2.23.md) · [0.2.22 实时接收与断线补收](../docs/next/receive-0.2.22.md) · [0.2.21 在线收发与客户同步](../docs/next/link-0.2.21.md) · [0.2.20 消息采集与引用回复](../docs/next/response-0.2.20.md) · [0.2.19 群附件、引用和断线补收](../docs/next/relay-0.2.19.md) · [0.2.18 消息收发和稳定性](../docs/next/online-0.2.18.md) · [0.2.17 多语言补档和 Windows 验收](../docs/next/online-0.2.17.md) · [0.2.16 旧库私聊、群名册和锁定接收](../docs/next/online-0.2.16.md) · [0.2.15 独立号码迁移](../docs/next/online-0.2.15.md) · [0.2.14 旧库业务明细](../docs/next/online-0.2.14.md) · [0.2.13 旧库客户迁移与备份校验](../docs/next/online-0.2.13.md) · [0.2.12 私聊接收与群名册](../docs/next/online-0.2.12.md) · [0.2.11 私聊翻译与智能补档](../docs/next/online-0.2.11.md) · [0.2.10 通讯录与会话头像](../docs/next/online-0.2.10.md) · [0.2.9 补收、回执与联系人](../docs/next/online-0.2.9.md) · [0.2.8 设备直连与安装](../docs/next/online-0.2.8.md) · [0.2.7 群聊、监控和资料升级](../docs/next/online-0.2.7.md) · [63 项开发对照](../docs/next/parity-0.2.16.md) · [Windows 正式版与安装说明](../README.md)。
 
@@ -285,7 +285,7 @@ python next/tests/regression.py
 
 新增的 `python next/tests/device.py`、`python next/tests/device_ui.py` 和 `python next/tests/chat_export.py` 可单独运行。配对测试只用纯色图片。另可用 `python next/tests/device.py --scale` 检查 10,000 条合成消息首次接收、重开和重放结果。
 
-使用 `python next/tests/upgrade.py <旧版的Nexus.Bridge.dll路径> <库版本号>` 可在 Linux 隔离目录创建、升级和回读加密库。0.1.0 使用 1，0.2.0 使用 2，0.2.1 至 0.2.3 使用 3，0.2.4 使用 4，0.2.5 使用 5，0.2.6 使用 6，0.2.7 至 0.2.17 使用 7，0.2.18 开发期间的旧包曾使用 7 或 8。0.2.19 至 0.2.22 使用 9，0.2.23 和 0.2.24 使用 10，0.2.25 至 0.2.28 使用 11，0.2.29 使用 12，当前 0.2.30 源码使用 13。设置 `PREVIOUS_BRIDGE` 为 v7 至 v12 的旧 Bridge 路径后，可用 `python next/tests/v7_compatibility.py` 复验升级前后的签名快照以及历史批次撤销。另有独立规模检查。长测的秒数从数据准备完成后开始计算。
+使用 `python next/tests/upgrade.py <旧版的Nexus.Bridge.dll路径> <库版本号>` 可在 Linux 隔离目录创建、升级和回读加密库。0.1.0 使用 1，0.2.0 使用 2，0.2.1 至 0.2.3 使用 3，0.2.4 使用 4，0.2.5 使用 5，0.2.6 使用 6，0.2.7 至 0.2.17 使用 7，0.2.18 开发期间的旧包曾使用 7 或 8。0.2.19 至 0.2.22 使用 9，0.2.23 和 0.2.24 使用 10，0.2.25 至 0.2.28 使用 11，0.2.29、0.2.30 正式版使用 12，0.2.32 使用 13。设置 `PREVIOUS_BRIDGE` 为 v7 至 v12 的旧 Bridge 路径后，可用 `python next/tests/v7_compatibility.py` 复验升级前后的签名快照以及历史批次撤销。另有独立规模检查。长测的秒数从数据准备完成后开始计算。
 
 ```sh
 dotnet run --project next/Checks -c Release -- --scale 3600

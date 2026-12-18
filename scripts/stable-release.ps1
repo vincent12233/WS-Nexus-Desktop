@@ -35,15 +35,22 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.2.30') {
-            $changes = "助理已授权接收包含归档会话的 WhatsApp 私聊时，即使归档列表暂时无法核对，仍可接收授权范围内、号码明确的普通私聊，并按授权逐条回复。已标记为归档的会话、通讯录和头像仍需等待核对。`n`n「账号管理」支持删除账号。删除后停止收发，程序会尝试清理本机配对。客户资料和历史消息保留，已删除账号的会话仅供查看。`n`n适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先做加密备份并从托盘完全退出旧版。0.2.30 首次解锁旧库时会先保存加密副本，再升级至 v13。0.2.29 和更早版本无法打开升级后的资料库。"
+        if ($version -ceq '0.2.32') {
+            $changes = @(
+                '消息工作台支持双通道。可在内嵌 WhatsApp 网页版切换助理账号并正常聊天。要同步会话，请用同一号码单独开启后台采集。选择「全部可用私聊」可同时接收未匹配号码的消息。'
+                '授权后可自动采集私聊头像。未匹配的头像随会话加密保存，不单独建档。后续匹配客户中心时只补空头像。群组监控可补查已核实成员的姓名和头像，按各群设置的渠道建档，也可为渠道为空的群指定默认值。头像和姓名受对方隐私设置限制。'
+                '自动化中心可授权 AI 分析来信、建议回复、安排跟进及多语言补档。建议回复由你核对后发送。使用在线模型会向所选服务商提交授权范围内的原文，可能产生费用。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。升级前请先做加密备份并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁 v12 或更早的资料库时会先保存加密副本，再升级至 v13。0.2.30 正式版和更早版本无法打开升级后的资料库，请保留升级前的副本。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.2.30') {
+            $changes = "助理已授权接收包含归档会话的 WhatsApp 私聊时，即使归档列表暂时无法核对，仍可接收授权范围内、号码明确的普通私聊，并按授权逐条回复。已标记为归档的会话、通讯录和头像仍需等待核对。`n`n「账号管理」支持删除账号。删除后停止收发，程序会尝试清理本机配对。客户资料和历史消息保留，已删除账号的会话仅供查看。`n`n适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先做加密备份并从托盘完全退出旧版。0.2.30 沿用 0.2.29 的 v12 资料库格式。从 0.2.28 或更早版本升级时，首次解锁会将旧库升级至 v12，升级后这些旧版无法打开资料库。"
         } else {
             $changes = "消息工作台支持登录 WhatsApp 后边同步边回复。未匹配的私聊可收发消息和附件，匹配后关联客户中心已有档案，并按授权补空。适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。请先备份资料并从托盘完全退出旧版。首次解锁会升级至 v12，旧版无法打开升级后的资料库。"
         }

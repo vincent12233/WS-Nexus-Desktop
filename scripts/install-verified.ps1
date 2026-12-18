@@ -49,7 +49,7 @@ function Get-UpgradePaths {
 
 # The ec52a24 desktop fix was signed on the workstation. Only four PE hashes
 # change with its timestamp. Pin all paths and the other 529 hashes before use.
-function Assert-LocalFix([string]$Folder,[string]$Version,[string]$Digest) {
+function Assert-LocalFix([string]$Folder) {
     $index = Join-Path $Folder 'Nexus.files.sha256'
     $files = [IO.File]::ReadAllLines($index)
     if ($files.Count -ne 533) { throw '修复版文件清单数量不符。' }
@@ -63,15 +63,69 @@ function Assert-LocalFix([string]$Folder,[string]$Version,[string]$Digest) {
         'C849DEA0163C1F102F9A6FDE2C6F6DEE7313EC0810E9A9BCCFA8737D13420677') {
         throw '文件清单与 ec52a24 修复版不符，停止升级。'
     }
-    foreach ($line in $files) {
-        $name = $line.Substring(66)
+}
+
+# The local v13 builds have no published manifest to pin. Verify each file
+# against the installed index and all four signed binaries against one commit.
+function Assert-LocalUpgradeFiles([string]$Folder,[string]$Version,[string]$Digest) {
+    $index = Join-Path $Folder 'Nexus.files.sha256'
+    if ((Get-Item -LiteralPath $index).Length -gt 2MB) { throw '已安装的文件清单过大。' }
+    $signed = 'Nexus.Windows.exe','Nexus.Windows.dll','Nexus.Core.dll','Nexus.Uninstall.exe'
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($line in [IO.File]::ReadLines($index)) {
+        if ($line -cnotmatch '\A([A-F0-9]{64})  (.+)\z') { throw '安装清单格式不符。' }
+        $hash = $Matches[1]
+        $name = $Matches[2].Replace('\','/')
+        if (!$seen.Add($name) -or $name -match '[:*?"<>|\x00-\x1f]' -or
+            $name -match '(^|/)([^/]*[ .])?(/|$)' -or $name -in 'installed.json','Nexus.files.sha256') {
+            throw '安装清单包含重复项或不安全的路径。'
+        }
         $file = Join-Path $Folder $name
-        Assert-UpgradeHash $file $line.Substring(0,64)
-        if ($name -cin $signed -and (Get-UpgradeVersion $file) -cne $Version) {
-            throw "修复版签名文件的版本不符。$name"
+        Assert-UpgradeHash $file $hash
+        if ($name -in $signed -and (Get-UpgradeVersion $file) -cne $Version) {
+            throw "本机程序签名或版本不一致。$name"
+        }
+    }
+    foreach ($name in $signed + @('WebView2Loader.dll','e_sqlcipher.dll','Device/login.mjs','Device/node.exe','Device/LICENSES.txt','Device/NODE-LICENSE.txt')) {
+        if (!$seen.Contains($name)) { throw "当前安装的文件清单缺少 $name" }
+    }
+    foreach ($file in [IO.Directory]::EnumerateFiles($Folder)) {
+        if ([IO.Path]::GetExtension($file) -in '.exe','.dll' -and !$seen.Contains([IO.Path]::GetFileName($file))) {
+            throw '安装目录中存在未列入清单的程序文件。'
         }
     }
     Assert-UpgradeHash $index $Digest
+}
+
+function Assert-UpgradeRecord($Record,[string]$Version,[string]$Folder) {
+    if ($Record.Version -isnot [string] -or ($Record.Schema -isnot [int] -and $Record.Schema -isnot [long]) -or
+        $Record.Digest -isnot [string] -or $Record.Digest -cnotmatch '\A[0-9A-F]{64}\z' -or
+        ($null -ne $Record.Previous -and ($Record.Previous -isnot [string] -or $Record.Previous -cnotmatch '\A[0-9a-f]{32}\z')) -or
+        $Version -cnotmatch '\A(0\.2\.(29|30|31|32))\+[0-9a-f]{40}\z' -or $Record.Version -cne "$($Matches[1]).0") {
+        throw '当前程序版本与安装记录不一致，请核对原安装。'
+    }
+    Assert-UpgradeHash (Join-Path $Folder 'Nexus.files.sha256') $Record.Digest
+    $target = Join-Path $Folder 'Nexus.Windows.exe'
+    if ($Record.Version -eq '0.2.29.0' -and $Record.Schema -eq 12) {
+        if ($Version -ceq '0.2.29+ec52a245f5324fd98eaa800e7d9742fe39342a76') {
+            Assert-LocalFix $Folder
+            Assert-LocalUpgradeFiles $Folder $Version $Record.Digest
+        } else {
+            if ($Record.Digest -cne 'DD34DFD8325E987C7ABDD2B6118BB4AF9F86D0819F4482BE02AD9B252ADB7DB2' -or
+                $Version -cne '0.2.29+c0a994401d376fc5ebf6b69da3ab8a0a829043d0') { throw '当前安装与 0.2.29 正式版不符。' }
+            Assert-UpgradeHash $target 'D28267CFFFE35C4C607E6F03C75504EE30FC45D38C41A44B0BDD1CBE63865EA3'
+        }
+    } elseif ($Version -ceq '0.2.30+66ac38e02aede9e518ec542f3dbaddd0fe503b22') {
+        # The published v0.2.30 release predates the v13 schema change on main.
+        if ($Record.Schema -ne 12 -or $Record.Digest -cne '089D84AD0DB6DE3B980522B03419CA8961B2D40E94AF1BF540498596A7497D13') {
+            throw '当前安装与 0.2.30 正式版不符。'
+        }
+        Assert-UpgradeHash $target 'CFFA663784BCFC3B88AF2981F56910F96FDF73B52C2108BC1CBF78B89DD59028'
+    } elseif ($Record.Schema -eq 13 -and $Record.Version -in '0.2.30.0','0.2.31.0','0.2.32.0') {
+        Assert-LocalUpgradeFiles $Folder $Version $Record.Digest
+    } else {
+        throw '请核对本机项目签名和安装记录。升级仅支持 0.2.29 或 0.2.30 的 v12 安装，以及 0.2.30 至 0.2.32 的 v13 安装。'
+    }
 }
 
 function Get-UpgradeInstallation($Paths) {
@@ -88,19 +142,9 @@ function Get-UpgradeInstallation($Paths) {
     $stamp = Join-Path $folder 'installed.json'
     Assert-UpgradePath $stamp
     $record = [IO.File]::ReadAllText($stamp) | ConvertFrom-Json
-    if (!(($record.Version -eq '0.2.29.0' -and $record.Schema -eq 12) -or
-          ($record.Version -eq '0.2.30.0' -and $record.Schema -eq 13)) -or $record.Digest -cnotmatch '\A[0-9A-F]{64}\z') {
-        throw '仅支持已验证的 0.2.29（v12）或 0.2.30（v13）安装。'
-    }
-    Assert-UpgradeHash (Join-Path $folder 'Nexus.files.sha256') $record.Digest
+    Assert-UpgradePath (Join-Path $folder 'Nexus.files.sha256')
     $version = Get-UpgradeVersion $target
-    if ($record.Version -eq '0.2.29.0' -and $version -ceq '0.2.29+ec52a245f5324fd98eaa800e7d9742fe39342a76') {
-        Assert-LocalFix $folder $version $record.Digest
-    } elseif ($record.Version -eq '0.2.29.0') {
-        if ($record.Digest -cne 'DD34DFD8325E987C7ABDD2B6118BB4AF9F86D0819F4482BE02AD9B252ADB7DB2' -or
-            $version -cne '0.2.29+c0a994401d376fc5ebf6b69da3ab8a0a829043d0') { throw '需要原正式版 0.2.29，当前安装与原版不符。' }
-        Assert-UpgradeHash $target 'D28267CFFFE35C4C607E6F03C75504EE30FC45D38C41A44B0BDD1CBE63865EA3'
-    } elseif ($version -cnotmatch '\A0\.2\.30\+[0-9a-f]{40}\z') { throw '已安装的 0.2.30 与安装记录不符。' }
+    Assert-UpgradeRecord $record $version $folder
     return @{ Id=$id; Target=$target; Digest=$record.Digest; Previous=$record.Previous; Version=$version
         Stamp=$stamp; StampHash=(Get-FileHash -LiteralPath $stamp).Hash }
 }
@@ -120,7 +164,7 @@ function Test-VerifiedUpgrade {
     $ErrorActionPreference = 'Stop'
     $paths = Get-UpgradePaths
     $existing = Get-UpgradeInstallation $paths
-    if ($existing.Version.StartsWith('0.2.30+')) { return 'Installed' }
+    if ($existing.Version.StartsWith('0.2.32+')) { return 'Installed' }
     Assert-UpgradeWorkspace $paths.Database
     Assert-UpgradePath $paths.Copies
     return 'Ready'
@@ -153,14 +197,14 @@ function Get-UpgradePayload([string]$Setup,[string]$ExpectedHash,[string]$Versio
     Assert-UpgradeHash $Setup $ExpectedHash
     if ((Get-UpgradeVersion $Setup) -cne $Version) { throw '安装器版本号与正式版提交不符。' }
     $folder = [IO.Path]::GetDirectoryName($Setup)
-    $zipName = 'WS-Nexus-0.2.30-Windows-x64.zip'
+    $zipName = 'WS-Nexus-0.2.32-Windows-x64.zip'
     $zip = Join-Path $folder $zipName
     $sums = Join-Path $folder 'SHA256SUMS.txt'
     Assert-UpgradePath $zip
     Assert-UpgradePath $sums
     $rows = [IO.File]::ReadAllLines($sums)
     if ($rows.Count -ne 2 -or $rows[0] -cne "$($ExpectedHash.ToLowerInvariant())  $([IO.Path]::GetFileName($Setup))" -or
-        $rows[1] -cnotmatch '\A([a-f0-9]{64})  WS-Nexus-0\.2\.30-Windows-x64\.zip\z') { throw '发布摘要清单无效。' }
+        $rows[1] -cnotmatch '\A([a-f0-9]{64})  WS-Nexus-0\.2\.32-Windows-x64\.zip\z') { throw '发布摘要清单无效。' }
     $zipHash = $Matches[1]
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
@@ -195,20 +239,20 @@ function Install-VerifiedRelease {
     )
     $ErrorActionPreference = 'Stop'
     if ($ExpectedHash -cnotmatch '\A[0-9a-fA-F]{64}\z' -or $Commit -cnotmatch '\A[0-9a-f]{40}\z' -or
-        [IO.Path]::GetFileName($Setup) -cne 'WS-Nexus-0.2.30-Windows-x64-Setup.exe') { throw '请核对正式安装器路径、SHA-256 和提交号。' }
+        [IO.Path]::GetFileName($Setup) -cne 'WS-Nexus-0.2.32-Windows-x64-Setup.exe') { throw '请核对正式安装器路径、SHA-256 和提交号。' }
     $paths = Get-UpgradePaths
     Assert-UpgradePath $Setup
     $Setup = [IO.Path]::GetFullPath($Setup)
-    $version = "0.2.30+$Commit"
+    $version = "0.2.32+$Commit"
     $gate = $lease = $db = $null
     # Keep the verified executable open without write/delete sharing through process exit.
     $lockedSetup = [IO.File]::Open($Setup,'Open','Read','Read')
     try {
         $payload = Get-UpgradePayload $Setup $ExpectedHash $version
         $before = Get-UpgradeInstallation $paths
-        if ($before.Version.StartsWith('0.2.30+')) {
+        if ($before.Version.StartsWith('0.2.32+')) {
             Assert-UpgradeResult $before $payload $version
-            Write-Host '已安装并核对相同的 0.2.30 正式版，未重复安装。'
+            Write-Host '已安装并核对相同的 0.2.32 正式版，未重复安装。'
             return
         }
         $workspace = $paths.Database
@@ -220,9 +264,12 @@ function Install-VerifiedRelease {
         Assert-UpgradeWorkspace $workspace
         $saved = Backup-UpgradeWorkspace $db $paths.Copies
         Assert-UpgradeWorkspace $workspace
-        if ((Get-UpgradeInstallation $paths).Id -ine $before.Id) { throw '开始菜单已变化，请重新核对原安装。' }
+        $current = Get-UpgradeInstallation $paths
+        if ($current.Id -ine $before.Id -or $current.StampHash -cne $before.StampHash) {
+            throw '开始菜单或原安装记录已变化，请重新核对。'
+        }
         Assert-UpgradeHash $Setup $ExpectedHash
-        Write-Host '请确认安装 0.2.29 → 0.2.30。关闭安装结果提示后，请等此处完成核对再打开 WS Nexus。'
+        Write-Host "请确认安装 $($before.Version.Split('+')[0]) → 0.2.32。安装后请先等待核对完成再打开 WS Nexus。"
         $process = Start-Process -FilePath $Setup -WorkingDirectory ([IO.Path]::GetDirectoryName($Setup)) -Wait -PassThru
         $db.Position = 0
         if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($db)) -cne $saved.Hash) {
@@ -245,5 +292,5 @@ function Install-VerifiedRelease {
         if ($gate) { $gate.Dispose() }
         $lockedSetup.Dispose()
     }
-    Write-Host '已升级至 0.2.30。已核对主程序、回退记录、工作区和备份，请从开始菜单打开 WS Nexus。' -ForegroundColor Green
+    Write-Host '已升级至 0.2.32。已核对主程序、上版记录、工作区和备份。请保留加密副本，不能跨资料库版本回退。可从开始菜单打开 WS Nexus。' -ForegroundColor Green
 }

@@ -1,12 +1,28 @@
 export const eligible=r=>r.role==='assistant'&&r.enabled&&r.binding&&r.scope==='all'&&!r.deleted
 const key=r=>JSON.stringify([r.code,r.generation])
 
+// Honor pinned and manually ordered accounts during startup as well as display.
+export function cards(rows,options={}) {
+  const saved=new Map()
+  if(Array.isArray(options.webCards))options.webCards.forEach((card,order)=>{
+    if(card&&typeof card.account==='string')saved.set(key({code:card.account,generation:card.generation}),{card,order})
+  })
+  return rows.map(r=>{
+    const {card,order}=saved.get(key(r))||{}
+    return {...r,order:order??Number.MAX_SAFE_INTEGER,pinned:!!card?.pinned,
+      alias:typeof card?.alias==='string'?card.alias:'',
+      photo:typeof card?.photo==='string'&&card.photo.startsWith('data:image/jpeg;base64,')?card.photo:''}
+  }).sort((a,b)=>b.pinned-a.pinned||a.order-b.order)
+}
+
 // One registry per unlocked workspace. Placement is independent of the lifetime
 // of each browser, including when the user closes the chat module itself.
-export function createWebSessions(send,render) {
+export function createWebSessions(send,render,options) {
   const pages=new Map()
   const closed=new Set()
-  let restoring
+  let restoring,authorized,firstOpen
+  const opened=new Promise(resolve=>{firstOpen=resolve})
+  const current=row=>!locked&&(!authorized||authorized.has(key(row)))
   const delays=[3000,10000,30000]
   let locked=false
 
@@ -34,6 +50,8 @@ export function createWebSessions(send,render) {
     clearTimeout(entry.timer)
     const delay=retry && delays[entry.attempt]
     entry.identity=null
+    entry.retryable=retry
+    entry.presence=entry.unread=undefined
     entry.error=message
     entry.state=delay?'reconnecting':'failed'
     if(delay)entry.timer=setTimeout(()=>{
@@ -42,7 +60,7 @@ export function createWebSessions(send,render) {
     render()
   }
   function start({code,generation},attempt=0) {
-    if(locked)return
+    if(!current({code,generation}))return
     drop(pages.get(code))
     const identity={account:code,generation,view:crypto.randomUUID()}
     const entry={code,generation,identity,attempt,state:'loading'}
@@ -51,6 +69,7 @@ export function createWebSessions(send,render) {
       if(pages.get(code)===entry && entry.state==='loading'){entry.state='slow';render()}
     },30000)
     send('web.open',identity).catch(e=>fail(entry,e.message,false))
+    firstOpen()
     render()
   }
   function open(row,reload=false) {
@@ -79,34 +98,50 @@ export function createWebSessions(send,render) {
     if(state==='closed')fail(entry,'助理授权已变化，请重新核对账号。',false)
   }
   function ensure(row) {
-    if(!closed.has(key(row))&&!get(row))open(row)
+    if(current(row)&&!closed.has(key(row))&&!get(row))open(row)
   }
-  // Restore each saved profile once, even when another module is open.
-  // A failed profile check must never prevent other pages from opening.
-  function restore() {
-    return restoring ??= send('maintenance.accounts').then(({rows})=>Promise.allSettled(
-      rows.filter(eligible).map(async row=>{
-        if(locked)return
+  // WinUI handles calls in order. Limit outstanding probes so the selected page
+  // can open and accept input while the rest of the profiles are being restored.
+  async function discover(){
+    const {rows}=await send('maintenance.accounts')
+    const queue=cards(rows.filter(eligible),options)
+    let index=0
+    async function worker(){
+      while(!locked&&index<queue.length){
+        const row=queue[index++]
+        if(!current(row))continue
         const args={account:row.code,generation:row.generation}
-        if(row.transport==='device'&&row.phoneTail){
-          send('device.resume',args).then(({started})=>{
-            if(started&&!locked)window.dispatchEvent(new Event('nexus-devices'))
-          }).catch(()=>{})
-        }
-        const {saved}=await send('web.saved',{...args,view:crypto.randomUUID()})
-        if(saved&&!locked)ensure(row)
-      })
-    ))
+        const profile=send('web.saved',{...args,view:crypto.randomUUID()}).then(({saved})=>{
+          if(saved)ensure(row)
+        })
+        const receiver=row.transport==='device'&&row.phoneTail
+          ?send('device.resume',args).then(({started})=>{
+            if(started&&current(row))window.dispatchEvent(new Event('nexus-devices'))
+          }):null
+        await Promise.allSettled([profile,receiver])
+      }
+    }
+    await Promise.all([worker(),worker()])
+  }
+  function restore() {
+    return restoring??=discover().catch(error=>{restoring=null;throw error})
+  }
+  function foreground(){
+    return Promise.race([opened,restore()])
+  }
+  function online(){
+    for(const entry of [...pages.values()]){
+      if(entry.retryable&&!entry.identity)start(entry)
+    }
   }
   function reconcile(rows) {
-    for(const entry of pages.values()) {
-      if(!rows.some(r=>get(r)===entry))drop(entry)
-    }
+    authorized=new Set(rows.map(key))
+    for(const entry of pages.values())if(!current(entry))drop(entry)
   }
   function lock() {
     locked=true
     closeAll()
   }
-  return {get,open,ensure,restore,close,closeAll,status,reconcile,lock,
+  return {get,open,ensure,restore,foreground,online,close,closeAll,status,reconcile,lock,
     get count(){return [...pages.values()].filter(p=>p.identity).length}}
 }

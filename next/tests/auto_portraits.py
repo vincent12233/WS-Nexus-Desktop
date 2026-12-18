@@ -28,6 +28,7 @@ def check_pending(call, phone):
     page = call("assistant.pending", account="A", phone=phone)
     identity = row["portraitId"]
     assert identity > 0 and page["portraitId"] == identity
+    assert call("web.peer", account="A", generation=1, phone=phone) == dict(status="waiting", portraitId=identity)
     assert PHOTO not in str(row) and PHOTO not in str(page)
     proof = dict(account="A", phone=phone, portraitId=identity)
     assert call("workspace.waitingPortrait", **proof)["photo"] == PHOTO
@@ -41,6 +42,9 @@ def check_customer(call, phone, name, photo):
     assert customer["name"] == name and customer["phone"] == phone
     assert call("customers.detail", id=customer["id"])["photo"] == photo
     thread, = [r for r in call("workspace.snapshot")["contacts"] if r["phone"] == phone and r["account"] == "A"]
+    match = call("web.peer", account="A", generation=1, phone=phone)
+    assert match["threadId"] == thread["threadId"] and match["version"] == customer["version"]
+    assert match["hasPhoto"] == bool(photo) and PHOTO not in str(match)
     assert thread["id"] == customer["id"]
     assert call("workspace.portrait", account="A", customerId=customer["id"],
                 threadId=thread["threadId"], version=customer["version"])["photo"] == photo

@@ -235,7 +235,7 @@ public sealed class DesktopSession : IDisposable
             case "session.lock":
                 if(args.Flag("disconnect") && usage!=null && !mustLock)
                 {
-                    try { device.ForgetActivePlans(db); }
+                    try { DeviceImport.ForgetReceivePlans(db); }
                     catch { Close(); throw; }
                 }
                 if (usage==null || mustLock || args.Flag("disconnect") || !(device.HasWork || groups.HasWork))

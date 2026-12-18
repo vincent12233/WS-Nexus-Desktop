@@ -78,12 +78,17 @@ internal static class WhatsAppWeb
         if(sql.Id("SELECT 1 FROM wa_identity WHERE account=$p0 AND generation=$p1 AND phone=$p2",account,generation,phone)==1)
             return new {status="blocked"};
         int customer=Assistant.Customer(sql,phone);
-        if(customer==0)return new {status=Assistant.UnmatchedNumber(sql,phone)?"waiting":"blocked"};
+        if(customer==0)
+        {
+            if(!Assistant.UnmatchedNumber(sql,phone))return new {status="blocked"};
+            return new {status="waiting",portraitId=Workspace.WaitingPortraitId(sql,account,phone)};
+        }
         return sql.Rows("""
-            SELECT c.name,c.city,c.job,c.years,coalesce(t.id,0)
+            SELECT c.name,c.city,c.job,c.years,coalesce(t.id,0),c.version,
+                EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>'')
             FROM ws_customer c LEFT JOIN ws_thread t ON t.customer=c.id AND t.account=$p1
             WHERE c.id=$p0
             """,r=>new {status="matched",customerId=customer,name=r.GetString(0),city=r.GetString(1),
-                job=r.GetString(2),years=r.GetString(3),threadId=r.GetInt32(4)},customer,account).Single();
+                job=r.GetString(2),years=r.GetString(3),threadId=r.GetInt32(4),version=r.GetInt32(5),hasPhoto=r.GetBoolean(6)},customer,account).Single();
     }
 }

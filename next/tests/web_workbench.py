@@ -11,7 +11,8 @@ from device import CONTACT, OTHER, SELF
 from device_archive import click
 from device_direct import temporary_device, until
 from device_history import HistoryDevice
-from direct_groups import FAKE, bind
+from direct_groups import bind
+from auto_portraits import HELPER, PHOTO, lookup, respond
 from seat_online import wait
 
 
@@ -22,6 +23,7 @@ HOST = """phone => {
   const pages = window.webPages = new Map()
   window.placed = null
   window.webCalls = []
+  window.heading = phone
   window.webActivity = 0
   addEventListener('nexus-web-activity', () => window.webActivity++)
   window.webStatus = (view,state) => {
@@ -41,7 +43,7 @@ HOST = """phone => {
     if (!action.startsWith('web.')) return local(request)
     webCalls.push({action,args})
     if (action === 'web.peer'||action==='web.phrases') return local(request)
-    if (action === 'web.saved') return {id,result:{saved:['A','B'].includes(args.account)}}
+    if (action === 'web.saved') return {id,result:{saved:(window.savedProfiles||['A','B']).includes(args.account)}}
     if (!['web.open','web.place','web.close','web.number','web.forget'].includes(action))
       throw Error('Unexpected web command ' + action)
     if (!request.session || 'url' in args || 'script' in args)
@@ -65,7 +67,7 @@ HOST = """phone => {
     const pane = pages.get(args.view)
     if (!pane || args.account !== pane.account || args.generation !== pane.generation)
       return {id,error:'Stale account or view'}
-    if (action === 'web.number') return {id,result:{phone:placed===args.view ? phone : ''}}
+    if (action === 'web.number') return {id,result:{phone:placed===args.view ? window.heading : ''}}
     // On the first resize WinUI can still be measuring the host panel.
     if (!window.retryView) {
       window.retryView = args.view
@@ -126,7 +128,7 @@ def check(context, home, runtime):
             click("允许保存私聊并继续", dialog)
         else:
             advanced(dialog, code, device)
-        complete(dialog, code, number)
+        complete(dialog, code, number, device)
         initial, = until(lambda: device.commands("sync-settings") or page.wait_for_timeout(50))
         assert initial["discover"]
         device.emit("archive-ready")
@@ -139,13 +141,24 @@ def check(context, home, runtime):
         expect(grant.get_by_label("授权账号")).to_have_value(code)
         expect(grant.get_by_label("授权账号").locator("option")).to_have_count(1)
         grant.get_by_label("允许导入一对一聊天记录").check()
+        grant.get_by_label("允许接收私聊附件").check()
         click("保存设置", grant)
         assert not device.commands("sync-settings")
 
-    def complete(dialog, code, number):
+    def complete(dialog, code, number, device):
         dialog.get_by_label("本人登录号码").fill(number)
+        if code == "B":
+            dialog.locator("summary").filter(has_text="采集范围").click()
+            dialog.get_by_label("本次允许媒体附件").check()
         dialog.get_by_label("我允许检查此会话的登录身份").check()
         click("核对身份", dialog)
+        if code == "B":
+            image = dialog.get_by_alt_text("本机会话配对码")
+            expect(image).to_be_visible()
+            assert not device.commands("sync-settings")
+            device.emit("online")
+            expect(image).to_have_count(0)
+        assert not device.commands("sync-settings")
         expect(dialog.get_by_label("下次解锁自动恢复接收")).to_be_checked()
         expect(dialog.get_by_label("匹配后自动补空")).to_be_checked()
         dialog.get_by_label(f"我确认这是助理 {code} 的账号").check()
@@ -232,9 +245,16 @@ def check(context, home, runtime):
         click("客户资料", page.locator(".wa-tools"))
         page.wait_for_function("n => webCalls.slice(n).some(c => c.action==='nexus-web-hide')", arg=before)
         expect(customer.get_by_text("可手动输入", exact=False)).to_be_visible()
+        expect(phone).to_have_value(CONTACT)
+        expect(customer.get_by_text("待关联", exact=True)).to_be_visible()
         expect(customer.get_by_role("button", name="读取网页号码", exact=True)).to_be_hidden()
-        phone.fill(CONTACT)
-        expect(customer.get_by_role("button", name="查询客户", exact=True)).to_be_enabled()
+        phone.fill(OTHER)
+        click("查询客户", customer)
+        expect(customer.locator(".wa-peer")).to_contain_text(OTHER)
+        click("跟随当前聊天", customer)
+        expect(phone).to_have_value(CONTACT)
+        expect(customer.locator(".wa-peer")).to_contain_text(CONTACT)
+        expect(customer.get_by_role("button", name="查询客户", exact=True)).to_have_count(0)
         if shots:
             page.screenshot(path=shots / "web-small-customer.png")
         before = page.evaluate("webCalls.length")
@@ -247,6 +267,10 @@ def check(context, home, runtime):
         initial = authorize("A", device, SELF)
         for enabled in (False, True):
             click("采集状态", page)
+            details = page.locator("dialog .wa-stats")
+            expect(details.get_by_role("group")).to_be_hidden()
+            details.locator("summary").click()
+            expect(details.get_by_role("group")).to_be_visible()
             switch = page.get_by_label("下次解锁自动恢复接收")
             expect(switch).to_be_checked(checked=not enabled)
             switch.click()
@@ -299,6 +323,7 @@ def check(context, home, runtime):
         page.evaluate("view => webStatus(view,'failed')", second)
         expect(accounts).to_contain_text("重连中")
         live(first)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
         replacement = opened(3, "B")
         live(first, replacement)
         assert page.evaluate("placed") == first
@@ -309,6 +334,7 @@ def check(context, home, runtime):
         click("账号设置 B", accounts)
         click("关闭当前网页", page)
         closed(replacement)
+        page.evaluate("window.dispatchEvent(new Event('online'))")
         expect(pane).to_have_attribute("data-state", "idle")
         live(first)
         device.private("Delhi", at=now-20, key="INCOMING")
@@ -390,7 +416,7 @@ def check(context, home, runtime):
         live(reopened,other)
         # Both direct-device receivers are separately authorized. Identical message
         # keys and a shared, unlinked number must still belong to distinct inboxes.
-        second_device = HistoryDevice(runtime).profile(OTHER)
+        second_device = HistoryDevice(runtime).profile(OTHER, qr=True)
         click("切换到助理 B", accounts)
         layout(other)
         initial_b = authorize("B", second_device, OTHER)
@@ -414,6 +440,35 @@ def check(context, home, runtime):
         layout(reopened)
         live(reopened,other)
         assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length")==5
+        # B alone granted portrait access. The pending portrait must stay in
+        # that inbox until a matching CRM record is independently created.
+        request = lookup(second_device, 0)
+        assert request["phone"] == unlinked
+        respond(second_device, request)
+        with workspace(home) as peer:
+            def portrait(account):
+                return peer("web.peer", account=account, generation=1, phone=unlinked)
+            wait(lambda: portrait("B"), lambda match: match.get("portraitId", 0) > 0)
+            assert portrait("A") == dict(status="waiting", portraitId=0)
+            assert peer("workspace.snapshot")["customerCount"] == 1
+        page.evaluate("value=>window.heading=value", unlinked)
+        click("切换到助理 B", accounts)
+        layout(other)
+        click("客户资料", page.locator(".wa-tools"))
+        expect(customer.get_by_text("待关联", exact=True)).to_be_visible()
+        photo = customer.locator(".wa-peer img")
+        expect(photo).to_be_visible()
+        with workspace(home) as peer:
+            owner = group_customer(peer, "客户中心新档", unlinked)
+            assert peer("customers.detail", id=owner["id"])["photo"] == PHOTO
+            assert peer("workspace.snapshot")["customerCount"] == 2
+        expect(customer.get_by_text("客户中心新档", exact=True)).to_be_visible()
+        expect(photo).to_be_visible()
+        page.evaluate("()=>window.heading=''")
+        expect(photo).to_have_count(0)
+        expect(customer.get_by_text("客户中心新档", exact=True)).to_have_count(0)
+        click("关闭客户核对", customer)
+        live(reopened,other)
         # Manage a third, fresh account without terminating either running account.
         click("添加账号", accounts)
         page.get_by_label("账号名称", exact=True).fill("售后一组")
@@ -460,9 +515,64 @@ def check(context, home, runtime):
         process.wait(timeout=15)
 
 
+def many(context, home):
+    codes = [f"CS{i:02}" for i in range(1, 11)]
+    with workspace(home, create=True) as call:
+        for code in codes:
+            bind(call, code, "assistant")
+    context.add_init_script("Object.defineProperty(window,'nexusWhatsAppWeb',{value:true})")
+    page, process, errors = connect(context, home, secure=True)
+    page.set_default_timeout(15000)
+    try:
+        page.evaluate(HOST, CONTACT)
+        page.evaluate("codes=>window.savedProfiles=codes", codes)
+        unlock(page)
+        rail = page.locator(".wa-accounts")
+        cards = rail.locator(".wa-card")
+        search = rail.get_by_label("搜索助理账号")
+        expect(rail.get_by_text("已登录", exact=True)).to_have_count(10)
+        assert rail.locator(".wa-avatar").all_text_contents() == [code[-2:] for code in codes]
+        views = page.evaluate("Array.from(webPages.keys())")
+        assert len(views) == len(codes)
+        search.fill("cs10")
+        expect(cards).to_have_count(1)
+        search.press("Enter")
+        expect(cards).to_have_count(10)
+        wait(lambda: page.evaluate("webPages.get(placed)?.account"), lambda code: code == "CS10")
+        click("账号设置 CS10", rail)
+        click("置顶", page)
+        expect(cards.first).to_contain_text("CS10")
+        search.fill("CS0")
+        expect(cards).to_have_count(9)
+        search.press("Escape")
+        expect(cards).to_have_count(10)
+        for code in codes + list(reversed(codes)):
+            click("切换到助理 " + code, rail)
+        wait(lambda: page.evaluate("webPages.get(placed)?.account"), lambda code: code == "CS01")
+        assert page.evaluate("Array.from(webPages.keys())") == views
+        assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length") == 10
+        assert not page.evaluate("webCalls.some(c=>c.action==='web.close')")
+        if shots:
+            page.screenshot(path=shots / "ten-accounts.png")
+        page.keyboard.press("Control+l")
+        expect(page.locator("input[name=password]")).to_be_visible()
+        wait(lambda: page.evaluate("webPages.size"), lambda count: count == 0)
+        unlock(page)
+        expect(rail.get_by_text("已登录", exact=True)).to_have_count(10)
+        expect(cards.first).to_contain_text("CS10")
+        wait(lambda: page.evaluate("webPages.get(placed)?.account"), lambda code: code == "CS10")
+        assert not errors, errors
+    finally:
+        page.close()
+        process.stdin.close()
+        process.wait(timeout=15)
+
+
 if __name__ == "__main__":
-    with temporary_device(FAKE) as runtime, TemporaryDirectory() as home, sync_playwright() as playwright:
+    with temporary_device(HELPER) as runtime, TemporaryDirectory() as home, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"), args=["--no-sandbox"])
         check(browser.new_context(offline=True, viewport={"width": 1440, "height": 900}), home, runtime)
+        with TemporaryDirectory() as larger:
+            many(browser.new_context(offline=True, viewport={"width": 980, "height": 640}), larger)
         browser.close()
-    print("Concurrent web sessions, background restart, two isolated receivers, CRM association and automatic fill passed.")
+    print("Ten independent web sessions, background restart, two isolated receivers, CRM association and automatic fill passed.")

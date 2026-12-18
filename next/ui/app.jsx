@@ -112,7 +112,7 @@ function canSynchronize(){
 
 function Workbench({initial, preferences, dataVersion, demo, empty, lock, appearance, setAppearance}) {
   const webEnabled=window.nexusWhatsAppWeb&&!demo&&!trial
-  const webSessions=useWebSessions(webEnabled)
+  const webSessions=useWebSessions(webEnabled,preferences.options)
   const defaults=webEnabled?{...defaultLayout,start:'chat'}:defaultLayout
   const [data,setData]=useState(initial)
   const [modelAccount,setModelAccount]=useState(null)

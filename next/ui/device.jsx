@@ -118,6 +118,15 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         return
       }
       job.ticket=data.ticket
+      // The workbench explicitly asks for permission to display a pairing code
+      // when required. Show it once, only while the window is still in focus.
+      if(job.showPairing&&data.phase==='offline'&&data.status==='SCAN_QR_CODE'){
+        job.showPairing=false
+        if(!document.hidden&&document.hasFocus()){
+          show({phase:'loadingCode'})
+          return step(job,'code',{ticket:job.ticket,confirm:true})
+        }
+      }
       if(action==='start'&&data.phone)configure(current=>({...current,phone:data.phone}))
       if(action==='start'&&data.background){
         op.current=null
@@ -145,7 +154,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     if(operation||!consent)return
     const args={...access,manage:true,consent,...(direct?{me,...scope}:{port:Number(config.port),source:config.source,secret:input.value})}
     if(input)input.value=''
-    const job=op.current={}
+    const job=op.current={showPairing:simple&&consent}
     show({phase:'checking'})
     step(job,'probe',args)
   }
@@ -238,7 +247,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         {seat&&<label class="field">接入方式<select value={config.transport} onChange={e=>reset(e.currentTarget.value)}>
           <option value="waha">本机 WAHA</option><option value="device">设备直连</option>
         </select></label>}
-        {direct?<><p>用手机的“已关联设备”在本机登录。{seat?'核对本人号码后，逐个选择要接收的群聊。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</p>
+        {direct?<><p>{simple?'请输入网页版登录的同一号码，按提示用手机扫码。':<>用手机的“已关联设备”在本机登录。{seat?'核对本人号码后，逐个选择要接收的群聊。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
           {!config.installed?<p class="mt-error" role="alert">设备直连暂不可用。请重新安装含设备组件的完整程序。使用精简版时，请确认已安装 Node.js 22 或更高版本。{seat&&'也可以改用本机 WAHA。'}</p>:<>
             <label class="field">本人登录号码<input type="tel" required value={me} readOnly={!!config.phone} autoComplete="off" placeholder="带 + 和国家区号"
               maxLength={24} onInput={e=>{setMe(e.currentTarget.value.replace(/[ ()-]/g,''));allow(false)}}/></label>
@@ -258,7 +267,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         </>}
         {(!direct||config.installed)&&<>
         {!seat&&!config.media&&<p class="mt-hint">接收附件和采集会话头像需要媒体权限。<button class="link" type="button" onClick={authorize}>检查助理授权</button></p>}
-        <label><input type="checkbox" checked={consent} onChange={e=>allow(e.currentTarget.checked)}/> 我允许检查此会话的登录身份</label>
+        <label><input type="checkbox" checked={consent} onChange={e=>allow(e.currentTarget.checked)}/> 我允许检查此会话的登录身份{simple&&'，需要配对时在本机显示二维码'}</label>
         <div class="form-actions"><button class="btn primary" disabled={!!operation||!consent||direct&&(!valid(me)||invalidPeer(me))}>核对身份</button></div>
         </>}
       </form>)}
@@ -319,7 +328,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         <p class="mt-hint">配对码仅显示 30 秒，切换窗口会隐藏。请勿截图或分享。</p>
         <div class="form-actions">
           <button class="btn" onClick={()=>reset()}>取消配对显示</button>
-          <button class="btn primary" onClick={()=>pairing('check')}>我已扫码，核对身份</button>
+          {simple?<small role="status">扫码后自动核对登录号码</small>:<button class="btn primary" onClick={()=>pairing('check')}>我已扫码，核对身份</button>}
         </div>
       </>}
       {phase==='done'&&<strong>本轮接收完成</strong>}
@@ -387,7 +396,7 @@ function PrivateProgress({row}) {
   </div>
 }
 
-export function ActiveConnections({connections,go,notify,inChat=false,expandScope}){
+export function ActiveConnections({connections,go,notify,inChat=false,expandScope,compact=false}){
   const [busy,working]=useState(false)
   const [pending,review]=useState(null)
   const {rows,errors}=connections
@@ -434,7 +443,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
           {personal&&!r.archiveWaiting&&historyStatus[r.historySync]&&<small class={r.canRetryArchive?'sync-issue':''} role="status">{historyStatus[r.historySync]}</small>}
-          {hint&&<small>{hint}</small>}
+          {!compact&&hint&&<small>{hint}</small>}
           {r.mediaIssues>0&&<small class="sync-issue" role="status">附件接收异常 {r.mediaIssues} 次，请在手机上核对。仅接收支持的格式，单件最多 8 MiB。</small>}
           {r.events&&<small>{eventState[r.eventStatus]||'等待事件'} · 已记录 {r.eventCount} · 待核对 {r.eventPending} · 中断 {r.eventInterruptions} 次</small>}
           {seat&&!!(r.invalid+r.skipped)&&<small>{direct?'本次':'本轮'}跳过 {r.skipped} 条，无法核实 {r.invalid} 条</small>}
@@ -456,7 +465,9 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           {!inChat&&<button class="link" onClick={()=>r.account?go('chat',{role:r.role||'assistant',account:r.account,synced:r.role==='assistant'}):go('groups',{sync:true})}>{r.account?'查看会话':'同步详情'}</button>}
           <button class="btn" disabled={busy} onClick={()=>run(r,'stop')}>停止连接</button>
         </div>
-        {personal&&r.liveReceived!=null&&<PrivateProgress row={r}/>}
+        {personal&&r.liveReceived!=null&&(compact?<details class="wa-stats">
+          <summary>查看接收统计</summary><PrivateProgress row={r}/>
+        </details>:<PrivateProgress row={r}/>)}
         {expanding&&<div class="mt-actions sync-confirm">
           <span>将停止助理 {r.account} 的当前连接，保留历史和配对。重新核对身份并授权后才会接收全部私聊，包括未匹配号码。取消后续授权将保持断开。</span>
           <button class="btn" disabled={busy} onClick={()=>review(null)}>取消</button>

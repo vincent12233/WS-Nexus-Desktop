@@ -7,9 +7,10 @@ import {Authorize} from './assistant.jsx'
 import {ActiveConnections, DeviceImport} from './device.jsx'
 import {hideWeb, useWebChannel} from './web-channel.js'
 import {AccountForm} from './maintenance.jsx'
+import {portraitKey,RowPortrait} from './chat-portrait.jsx'
 import {InlineTranslation} from './inline-translation.jsx'
-import {eligible} from './web-sessions.js'
-import {AccountList,AccountOptions,AddAccount,binding,cards,title} from './web-accounts.jsx'
+import {cards,eligible} from './web-sessions.js'
+import {AccountList,AccountOptions,AddAccount,binding,title} from './web-accounts.jsx'
 
 const instance=r=>({...binding(r),view:crypto.randomUUID()})
 const paused=c=>c?.archiveWaiting||c?.phase==='reconnecting'
@@ -20,16 +21,24 @@ function captureLabel(c,error){
   return limited(c)?'部分采集':'采集中'
 }
 
-function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,translation}) {
-  const [phone,edit]=useState('')
-  const [query,search]=useState(null)
+function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,translation,initialPhone}) {
+  const panel=useRef()
+  const lastVisible=useRef(initialPhone)
+  const [phone,edit]=useState(initialPhone)
+  const [query,search]=useState(initialPhone?{phone:initialPhone}:null)
   const [response,show]=useState(null)
   const match=query&&response?.query===query?response.result:null
+  const portrait=match&&(match.portraitId>0||match.hasPhoto&&match.threadId)
+    ?{...match,account:row.code,phone:query.phone,id:match.customerId,unlinked:match.status==='waiting'}:null
   const [message,warn]=useState('')
   const [manual,setManual]=useState(false)
   function change(value) {
     setManual(true)
     edit(value);search(null);show(null);warn('')
+  }
+  function follow(){
+    const snapshot=getComputedStyle(panel.current).position==='absolute'?lastVisible.current:''
+    edit(snapshot);search(snapshot?{phone:snapshot}:null);show(null);warn('');setManual(false)
   }
   useLayoutEffect(()=>{
     if(!query)return
@@ -45,11 +54,17 @@ function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,
     if(manual||!ready)return
     let done=false,timer,previous
     async function read(){
+      // In a narrow window the panel covers the native browser. Keep the
+      // number read just before opening it, and resume following on resize.
+      if(document.hidden||getComputedStyle(panel.current).position==='absolute'){
+        timer=setTimeout(read,2200)
+        return
+      }
       let candidate=''
       try{candidate=(await call('web.number',identity)).phone||''}catch{}
       if(done)return
       if(candidate!==previous){
-        previous=candidate
+        lastVisible.current=previous=candidate
         show(null);edit(candidate);warn('');search(candidate?{phone:candidate}:null)
       }
       timer=setTimeout(read,2200)
@@ -63,20 +78,23 @@ function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,
     if(!/^\+[1-9]\d{6,14}$/.test(value))return warn('请输入带 + 和国家区号的完整号码。')
     setManual(true);show(null);warn('');search({phone:value})
   }
-  return <aside class="wa-customer">
+  return <aside ref={panel} class="wa-customer">
     <header><strong>{translation?'翻译':'客户资料'}</strong><button class="icon" aria-label="关闭客户核对" onClick={close}><X/></button></header>
-    <p> {manual?'正在查看手动输入的号码。':'按当前聊天标题中的完整号码查询，请核对。没有号码时可手动输入。'}</p>
+    <p>{manual?'正在查看手动输入的号码。':query?'已按聊天标题查询，可手动输入其他号码。':'聊天标题没有完整号码，可手动输入。'}</p>
     <form onSubmit={submit}>
       <label class="field">客户国际号码<input class="control" type="tel" maxLength={32} autoComplete="off" placeholder="+ 国家区号和号码" value={phone} onInput={e=>change(e.currentTarget.value)}/></label>
-      {manual&&ready&&<button type="button" class="link" onClick={()=>{change('');setManual(false)}}>跟随当前聊天</button>}
-      <button class="btn primary" disabled={!phone.trim()}>查询客户</button>
+      {manual&&ready&&<button type="button" class="link" onClick={follow}>跟随当前聊天</button>}
+      {(manual||!match)&&<button class="btn primary" disabled={!phone.trim()}>查询客户</button>}
     </form>
     {message&&<p role="status">{message}</p>}
     {match&&<section aria-live="polite">
-      <small>助理 {row.code} · <bdi>{query.phone}</bdi></small>
+      <div class="wa-peer">
+        {portrait&&<RowPortrait key={portraitKey(portrait)} contact={portrait}/>}
+        <small>{title(row)} · <bdi>{query.phone}</bdi></small>
+      </div>
       {match.status==='matched'?<>
         <h2>{match.name}</h2>
-         {translation&&(match.threadId?<button class="btn primary" onClick={()=>translate(match)}>翻译最近采集的文字</button>:<p>该账号还没有已关联的聊天记录。</p>)}
+        {translation&&(match.threadId?<button class="btn primary" onClick={()=>translate(match)}>翻译最近采集的文字</button>:<p>该账号还没有已关联的聊天记录。</p>)}
         <dl>{[['城市',match.city],['职业',match.job],['投资年限',match.years]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'未填写'}</dd></div>)}</dl>
         <button class="link" onClick={()=>go('customers',{customerId:match.customerId})}>查看客户资料<ArrowRight/></button>
         {!!match.threadId&&<button class="btn" onClick={()=>openChat(match.threadId,true)}>打开已关联会话</button>}
@@ -135,7 +153,7 @@ function Capture({row,connection,errors,close,go,notify,refresh}) {
   return <Modal title={'后台采集 · 助理 '+row.code} wide close={close}>
     {connection?.transport==='device'&&connection.background&&(!connection.knownOnly||connection.followCustomers)&&
       <label><input type="checkbox" checked={connection.autoResume} disabled={saving} onChange={e=>setAutoResume(e.currentTarget.checked)}/> 下次解锁自动恢复接收（保持当前范围，不含发送）</label>}
-    {connection?<ActiveConnections inChat connections={{rows:[connection],errors}} {...{go,notify}} expandScope={()=>setSetup(true)}/>:
+    {connection?<ActiveConnections compact inChat connections={{rows:[connection],errors}} {...{go,notify}} expandScope={()=>setSetup(true)}/>:
       <p>当前采集已停止，仍可在网页版继续聊天。</p>}
     <p class="wa-tip">请核对两个通道使用同一 WhatsApp 号码。切换网页版账号不会停止已授权的采集。</p>
     <div class="form-actions"><button class="btn primary" onClick={close}>返回网页版</button></div>
@@ -147,6 +165,7 @@ function QuickReplies({row,close,notify}){
   const [list,setList]=useState([])
   const [text,edit]=useState('')
   const [busy,wait]=useState(false)
+  const panel=useRef()
   async function update(operation='',id=0){
     wait(true)
     try{
@@ -156,10 +175,14 @@ function QuickReplies({row,close,notify}){
   }
   useEffect(()=>{update()},[])
   async function copy(body){
-    try{await navigator.clipboard.writeText(body);notify('已复制，请在聊天框粘贴后发送')}
+    try{
+      await navigator.clipboard.writeText(body)
+      if(panel.current&&getComputedStyle(panel.current).position==='absolute')close()
+      notify('已复制，请在聊天框粘贴后发送')
+    }
     catch{notify('请选中文字手动复制')}
   }
-  return <aside class="wa-customer">
+  return <aside ref={panel} class="wa-customer">
     <header><strong>快捷回复</strong><button class="icon" aria-label="关闭快捷回复" onClick={close}><X/></button></header>
     <form onSubmit={e=>{e.preventDefault();update('add')}}>
       <label class="field">常用语<textarea rows={3} maxLength={500} value={text} onInput={e=>edit(e.currentTarget.value)}/></label>
@@ -185,6 +208,9 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
     remember(code)
   }
   const [side,setSide]=useState('')
+  const opening=useRef(null)
+  const [heading,setHeading]=useState(null)
+  useEffect(()=>{if(!side)setHeading(null)},[side])
   const [modal,setModal]=useState('')
   const [editing,edit]=useState(null)
   const [item,setItem]=useState(null)
@@ -199,7 +225,8 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
   const state=placementError?'failed':entry?.state||'idle'
   const failure=placementError||(state==='failed'&&entry.error)
   const connection=row&&connections.rows.find(r=>r.role==='assistant'&&r.account===row.code)
-  const errors=connections.errors.filter(r=>r.account===row?.code)
+  const issues=new Map(connections.errors.filter(r=>r.role==='assistant').map(r=>[r.account,r]))
+  const errors=issues.has(row?.code)?[issues.get(row.code)]:[]
   const manage=()=>go('accounts',{role:'assistant',tab:'accounts'})
   const ready=state==='ready'
   const unread=new Map(unreadByAssistant.map(r=>[r.account,r.count]))
@@ -211,7 +238,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
   useEffect(()=>{
     let live=true
     call('maintenance.accounts').then(async result=>{
-      await webSessions.restore().catch(()=>{})
+      await webSessions.foreground().catch(()=>{})
       if(!live)return
       const current=result.rows.filter(eligible)
       webSessions.reconcile(current)
@@ -242,7 +269,11 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
     refresh().catch(e=>notify(e.message))
   }
   function persist(list){
-    return configure({webCards:list.map(r=>({...binding(r),alias:r.alias,pinned:r.pinned,photo:r.photo}))})
+    const saved=Array.isArray(options.webCards)?options.webCards:[]
+    // A temporarily disabled assistant keeps its display settings. An explicit
+    // deletion, in contrast, must not retain the deleted account's image.
+    const hidden=saved.filter(c=>c&&!rows.some(r=>r.code===c.account))
+    return configure({webCards:[...list.map(r=>({...binding(r),alias:r.alias,pinned:r.pinned,photo:r.photo})),...hidden]})
   }
   async function move(code,to){
     const moved=rows.find(r=>r.code===code)
@@ -271,14 +302,31 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
       setModal('translation')
     }catch(e){close();notify(e.message)}
   }
-  const toggle=name=>setSide(side===name?'':name)
+  useLayoutEffect(()=>()=>{opening.current=null},[identity,side,modal])
+  async function toggle(name){
+    opening.current=null
+    if(side===name)return setSide('')
+    if(name==='quick')return setSide(name)
+    if(side==='customer'||side==='translate')return setSide(name)
+    let phone=''
+    if(!side&&ready&&getComputedStyle(host.current).getPropertyValue('--wa-overlay').trim()==='1'){
+      // A hide overtakes queued IPC in WinUI. Read before covering this view,
+      // and discard a late reply if the operator switches accounts or tools.
+      const token=opening.current={}
+      try{phone=(await call('web.number',identity)).phone||''}catch{}
+      if(opening.current!==token||webSessions.get(row)?.identity!==identity)return
+      opening.current=null
+    }
+    setHeading(phone?{identity,phone}:null)
+    setSide(name)
+  }
   return <section class="wa-work" aria-label="WhatsApp 网页版">
-    {!!rows.length&&<AccountList {...{rows,row,webSessions,choose,unread,manage,move}} add={()=>dialog('add')} edit={r=>{edit(r);dialog('settings')}}/>}
+    {!!rows.length&&<AccountList {...{rows,row,webSessions,choose,unread,manage,move,issues}} add={()=>dialog('add')} edit={r=>{edit(r);dialog('settings')}}/>}
     <div class="wa-main">
       {row&&<header class="wa-bar">
         <strong title={row.code}>{title(row)}</strong>
         {row.phoneTail&&<small>尾号 {row.phoneTail}</small>}
-        <button class={'wa-sync btn'+(connection&&!paused(connection)?' connected':'')} onClick={()=>dialog('capture')} aria-label={connection?'采集状态':'开启采集'}>
+        <button class={'wa-sync btn'+(connection&&!paused(connection)?' connected':'')} onClick={()=>dialog('capture')} title={errors[0]?.error} aria-label={connection?'采集状态':'开启采集'}>
           <Radio/>{connection?captureLabel(connection):errors.length?'重新连接采集':'开启采集'}
         </button>
       </header>}
@@ -300,7 +348,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
           </div>}
         </div>
         {side&&row&&(side==='quick'?<QuickReplies key={row.code} {...{row,notify}} close={()=>setSide('')}/>:
-          <CustomerCheck key={row.code+':'+(identity?.view||'')} {...{row,identity,ready,revision,openChat,go,translate}} translation={side==='translate'} close={()=>setSide('')}/>)}
+          <CustomerCheck key={row.code+':'+(identity?.view||'')} {...{row,identity,ready,revision,openChat,go,translate}} initialPhone={heading&&heading.identity===identity?heading.phone:''} translation={side==='translate'} close={()=>setSide('')}/>)}
         {row&&<div class="wa-tools" role="navigation" aria-label="网页工具">
           <button aria-pressed={side==='customer'} onClick={()=>toggle('customer')}><User/>客户资料</button>
           <button aria-pressed={side==='quick'} onClick={()=>toggle('quick')}><Message/>快捷回复</button>

@@ -12,7 +12,8 @@ import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
 import { SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
 import { EnableReplies, OnlineSend, sendOnce, useReplyTransfers } from './online-send.jsx'
-import { useDevicePortraits, portraitThumbnail } from './device-portraits.jsx'
+import { useDevicePortraits } from './device-portraits.jsx'
+import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/ph/check-bold'
 import DoubleCheck from '~icons/ph/checks-bold'
 import Clock from '~icons/ph/clock'
@@ -32,38 +33,6 @@ import './chat.css'
 import './web-workbench.css'
 
 const fields = {job:[Briefcase,'职业'],city:[MapPin,'所在城市'],years:[TrendUp,'投资年限']}
-
-async function portraitOf({id:customerId,threadId,account,version,unlinked,phone,portraitId}) {
-  const {photo}=unlinked
-    ? await call('workspace.waitingPortrait',{account,phone,portraitId})
-    : await call('workspace.portrait',{threadId,customerId,account,version})
-  return /^data:image\/(png|jpeg|webp|gif);base64,/.test(photo)?photo:''
-}
-
-const portraitKey=c=>c.unlinked?[c.account,c.phone,c.portraitId].join('/'):[c.account,c.threadId,c.id,c.version].join('/')
-const waitingInitials=phone=><span class="avatar initials" aria-hidden="true">{phone.slice(-2)}</span>
-
-// Cache only a small thumbnail for the lifetime of this exact row and profile version.
-function RowPortrait({contact}) {
-  const host=useRef()
-  const [url,setUrl]=useState('')
-  useEffect(()=>{
-    let live=true
-    const watcher=new IntersectionObserver(async entries=>{
-      if(!entries.some(e=>e.isIntersecting))return
-      watcher.disconnect()
-      try{
-        const photo=await portraitOf(contact)
-        if(!live||!photo)return
-        const thumb=await portraitThumbnail(photo)
-        if(live)setUrl(thumb)
-      }catch{ /* A changed profile or unreadable photo keeps the initials. */ }
-    })
-    watcher.observe(host.current)
-    return ()=>{live=false;watcher.disconnect()}
-  },[])
-  return <div class="chat-thumbnail" ref={host}>{contact.unlinked&&!url?waitingInitials(contact.phone):<Avatar contact={{...contact,avatar:url}}/>}</div>
-}
 
 function ChatAvatar({contact,extra={},notify,label,thumbnail=false}) {
   const [portrait,setPortrait]=useState(null)

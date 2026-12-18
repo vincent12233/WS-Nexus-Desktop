@@ -21,6 +21,21 @@ internal sealed partial class DeviceImport
     static string PlanFile(SqliteConnection db,Access a)=>
         Path.Combine(DirectClient.Folder(db,a.Account,a.Generation),"receive.sealed");
 
+    // Disconnect also cancels plans whose receiver failed or has not started yet.
+    // Walk only assistants in this workspace, never unrelated directories.
+    internal static void ForgetReceivePlans(SqliteConnection db)
+    {
+        var accounts=new ModuleDb(db).Rows("""
+            SELECT code,generation FROM maintenance_account
+            WHERE role='assistant' AND transport='device' AND generation>0
+            """,r=>(Code:r.GetString(0),Generation:r.GetInt64(1)));
+        foreach(var account in accounts)
+        {
+            var folder=DirectClient.Folder(db,account.Code,account.Generation);
+            if(Directory.Exists(folder))File.Delete(Path.Combine(folder,"receive.sealed"));
+        }
+    }
+
     static AesGcm Cipher(SqliteConnection db,Access a)
     {
         var owner=(byte[])new ModuleDb(db).Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
@@ -42,9 +57,12 @@ internal sealed partial class DeviceImport
         using var cipher=Cipher(db,a);
         cipher.Encrypt(bytes.AsSpan(0,12),plain,bytes.AsSpan(28),bytes.AsSpan(12,16));
         var temp=path+"."+Guid.NewGuid().ToString("N");
-        using(var file=File.Open(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            file.Write(bytes);
-        try { File.Move(temp,path,true); }
+        try
+        {
+            using(var file=File.Open(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                file.Write(bytes);
+            File.Move(temp,path,true);
+        }
         finally { File.Delete(temp); }
     }
 

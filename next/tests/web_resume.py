@@ -78,6 +78,14 @@ def scoped_restart(home, runtime):
         rows = {row["account"]: row for row in call("device.list")["rows"]}
         assert not rows["A"]["peer"] and rows["B"]["peer"] == CONTACT
         assert all(row["phase"] == "online" and not row["send"] for row in rows.values())
+    # Simulate a disconnect during profile discovery.
+    assert len(list(Path(home).rglob("receive.sealed"))) == 2
+    with workspace(home) as call:
+        assert not call("device.list")["rows"]
+        dev = HistoryDevice(runtime).profile(SELF)
+        assert call("device.resume", **grant(call, "A"))["started"]
+        until(lambda: dev.commands("sync-settings"))
+        # A is running, B is still queued. Both plans must be cancelled.
         call("session.lock", disconnect=True)
     assert not list(Path(home).rglob("receive.sealed"))
     with workspace(home) as call:

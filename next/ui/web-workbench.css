@@ -30,6 +30,9 @@
 .wa-account { display:grid; align-items:center; grid-template-columns:34px minmax(0,1fr); gap:8px; width:100%; padding:12px 28px 12px 8px; border:1px solid transparent; border-radius:var(--radius); text-align:left }
 .wa-card .wa-account[aria-pressed=true] { color:var(--accent); background:var(--selected); box-shadow:inset 3px 0 var(--accent) }
 .wa-avatar { display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:var(--rail); color:var(--body); font-weight:600; overflow:hidden }
+.wa-items[data-dense=true] .wa-account { padding-block:8px }
+.wa-items[data-dense=true] .wa-card { margin-bottom:2px }
+.wa-account .wa-avatar { font-size:12px; color:var(--ink); background:color-mix(in srgb,hsl(var(--wa-hue) 72% 56%) 22%,var(--paper)) }
 .wa-avatar img { width:100%; height:100%; object-fit:cover }
 .wa-account[aria-pressed=true] .wa-avatar { background:var(--accent); color:var(--paper) }
 .wa-who { display:grid; gap:4px; min-width:0 }
@@ -72,7 +75,8 @@
 @container wa (width < 1150px) {
   .wa-work>.wa-accounts { --aw:166px; padding:7px }
   .wa-account { grid-template-columns:26px minmax(0,1fr); padding-left:6px; gap:5px }
-  .wa-avatar { width:26px; height:26px }
+  .wa-account .wa-avatar { width:26px; height:26px; font-size:11px }
+  .wa-body { --wa-overlay:1 }
   .wa-customer { position:absolute; inset:0 var(--tw) 0 0; width:auto; padding-inline:max(18px,calc(50% - 245px)) }
 }
 @container wa (width < 820px) {
@@ -84,3 +88,8 @@
   .wa-bar .btn { font-size:12px; padding-inline:6px }
   .wa-body { --tw:56px }
 }
+.wa-peer { display:flex; gap:10px; align-items:center }
+.wa-peer .avatar { width:36px; height:36px; border-radius:50%; object-fit:cover }
+.wa-who .wa-issue { color:var(--warning,var(--ink)); font-weight:600 }
+.wa-stats { grid-column:1/-1; width:100% }
+.wa-stats summary { cursor:pointer; color:var(--accent); padding:6px 0 }

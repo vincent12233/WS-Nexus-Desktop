@@ -136,3 +136,67 @@ test('a late restore reply cannot open a profile after lock',async()=>{
   await pending
   assert.equal(pages.count,0)
 })
+
+test('unlock prioritizes the pinned profile and shows it while the next check is blocked',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const rows=[a,b,{code:'C',generation:1}].map(r=>({...r,binding:r.code,enabled:true,role:'assistant',scope:'all'}))
+  const probes=[],opens=[]
+  let finish
+  const pages=createWebSessions(async(action,args)=>{
+    if(action==='maintenance.accounts')return {rows}
+    if(action==='web.open')opens.push(args.account)
+    if(action==='web.saved'){
+      probes.push(args.account)
+      if(args.account==='A')return new Promise(resolve=>{finish=resolve})
+      return {saved:true}
+    }
+  },()=>{},{webCards:[{account:'B',generation:1,pinned:true}]})
+  const all=pages.restore()
+  await pages.foreground()
+  assert.deepEqual(probes.slice(0,2),['B','A'])
+  assert.equal(opens[0],'B')
+  pages.reconcile(rows.slice(1))
+  finish({saved:true})
+  await all
+  assert.deepEqual(opens,['B','C'])
+  pages.lock()
+})
+
+test('network recovery restarts only failed pages and cancels outstanding retry timers',t=>{
+  const {pages,opened,status,sent}=fixture(t)
+  const c={code:'C',generation:1}
+  for(const row of [a,b,c])pages.open(row)
+  status(a,'ready')
+  const healthy=opened(a)
+  status(b,'failed')
+  status(c,'closed')
+  pages.online()
+  const recovered=opened(b)
+  status(b,'ready')
+  pages.online()
+  t.mock.timers.tick(30000)
+  assert.equal(opened(a),healthy)
+  assert.equal(opened(b),recovered)
+  assert.equal(pages.get(c).identity,null)
+  assert.equal(sent.filter(r=>r.action==='web.open').length,4)
+  status(b,'failed')
+  pages.close(b)
+  pages.online()
+  assert.equal(pages.get(b),null)
+})
+
+test('temporary discovery failure is retryable from the workbench',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  let calls=0
+  const pages=createWebSessions(async action=>{
+    if(action==='maintenance.accounts'){
+      if(!calls++)throw Error('busy')
+      return {rows:[{...a,role:'assistant',enabled:true,scope:'all',binding:'A'}]}
+    }
+    if(action==='web.saved')return {saved:true}
+  },()=>{})
+  await assert.rejects(pages.restore(),/busy/)
+  await pages.foreground()
+  assert.ok(pages.get(a)?.identity)
+  pages.lock()
+})

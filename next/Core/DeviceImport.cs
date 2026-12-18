@@ -62,11 +62,6 @@ internal sealed partial class DeviceImport(object serial)
         finally { if(db!=null) Finish(db,job,true); }
     }
 
-    internal void ForgetActivePlans(SqliteConnection db)
-    {
-        foreach(var job in jobs.Values.Where(j=>j.Background||j.Restoring))job.ClearPlan(db);
-    }
-
     internal void Lock(SqliteConnection db)
     {
         approvedConnection=null;

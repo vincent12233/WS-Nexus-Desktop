@@ -34,17 +34,18 @@ def check(call):
     for phone in (CONTACT[1:], CONTACT+" ", "+0123456789", "+1234", CONTACT+"@lid", "+١٢٣٤٥٦٧٨٩", None):
         call("web.peer", **dict(query, phone=phone), expect_error="国家区号")
 
-    assert lookup() == {"status": "waiting"}
+    assert lookup() == {"status": "waiting", "portraitId": 0}
     assert not call("workspace.snapshot")["customerCount"]
     assert not call("assistant.pending", account="A")["total"]
     assert messages(call, "A", CONTACT)["pending"] == 2
-    assert lookup() == {"status": "waiting"}
+    assert lookup() == {"status": "waiting", "portraitId": 0}
     assert not call("workspace.snapshot")["customerCount"]
     # The CRM write performs linkage. The sidebar never opens a thread for B.
     customer = call("customers.save", name="同号原档", phone=CONTACT, city="广州", job="教师", years="5")
     before = call("workspace.snapshot")
     row, = before["contacts"]
-    expected = dict(status="matched", customerId=customer["id"], name="同号原档", city="广州", job="教师", years="5")
+    expected = dict(status="matched", customerId=customer["id"], name="同号原档", city="广州", job="教师", years="5",
+                    version=row["version"], hasPhoto=False)
     assert lookup() == dict(expected, threadId=row["threadId"])
     assert lookup(account="B") == dict(expected, threadId=0)
     assert len(call("workspace.thread", threadId=row["threadId"])["messages"]) == 2

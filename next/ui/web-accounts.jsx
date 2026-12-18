@@ -9,18 +9,20 @@ export const binding=r=>({account:r.code,generation:r.generation})
 const pageLabel={idle:'未打开',loading:'启动中',slow:'加载较慢',reconnecting:'重连中',failed:'连接失败'}
 const presence={signed:'已登录',pair:'待扫码',offline:'网络离线',unknown:'待确认'}
 
-export function cards(rows,options){
-  const saved=Array.isArray(options.webCards)?options.webCards:[]
-  return rows.map(r=>{
-    const index=saved.findIndex(c=>c?.account===r.code&&c.generation===r.generation)
-    const card=saved[index]
-    return {...r,order:index<0?saved.length:index,pinned:!!card?.pinned,
-      alias:typeof card?.alias==='string'?card.alias:'',
-      photo:typeof card?.photo==='string'&&card.photo.startsWith('data:image/jpeg;base64,')?card.photo:''}
-  }).sort((a,b)=>b.pinned-a.pinned||a.order-b.order)
+// Codes often share a prefix. Keep the distinguishing suffix visible even
+// when the name column is truncated. Never use a customer photo for an account.
+function AccountAvatar({row}){
+  if(row.photo)return <span class="wa-avatar" aria-hidden="true"><img src={row.photo} alt=""/></span>
+  const label=row.alias||row.nickname||row.code
+  const suffix=(row.phoneTail||label.match(/[0-9]+$/)?.[0]||'').slice(-2)
+  const chars=Array.from(label)
+  const mark=suffix||(row.alias||row.nickname?chars.slice(0,2):chars.slice(-2)).join('')
+  let hue=0
+  for(const ch of row.code)hue=(hue*31+ch.codePointAt(0))%360
+  return <span class="wa-avatar" style={{'--wa-hue':(hue*137)%360}} aria-hidden="true">{mark}</span>
 }
 
-export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,move}){
+export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,move,issues}){
   const [filter,search]=useState('')
   const drag=useRef()
   const items=useRef()
@@ -30,23 +32,32 @@ export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,
   useEffect(()=>{items.current.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})},[row?.code,filter])
   return <aside class="wa-accounts" aria-label="WhatsApp 账号">
     <header><strong>账号 · {rows.length}</strong><button class="icon" onClick={manage} aria-label="账号管理" title="账号管理"><Settings/></button></header>
-    <button class="btn primary" onClick={add}><Plus/>添加账号</button>
-    {(rows.length>6||filter)&&<label class="wa-find"><Search/><input aria-label="搜索助理账号" type="search" placeholder="名称或尾号" value={filter} onInput={e=>search(e.currentTarget.value)}/></label>}
-    <div class="wa-items" ref={items}>
+    <button class="btn primary" onClick={()=>{search('');add()}}><Plus/>添加账号</button>
+    {(rows.length>6||filter)&&<label class="wa-find"><Search/><input aria-label="搜索助理账号" type="search" placeholder="名称或尾号" value={filter} onInput={e=>search(e.currentTarget.value)}
+      onKeyDown={e=>{
+        if(e.isComposing)return
+        if(e.key==='Escape'||e.key==='Enter'&&visible.length===1){
+          e.preventDefault();e.stopPropagation();search('')
+          if(e.key==='Enter')choose(visible[0])
+        }
+      }}/></label>}
+    <div class="wa-items" ref={items} data-dense={rows.length>6}>
       {visible.map(r=>{
         const page=webSessions.get(r)
         const status=page?.state==='ready'?presence[page.presence]||'确认中':pageLabel[page?.state||'idle']
         const count=unread.get(r.code)
+        const issue=issues.get(r.code)
         return <div key={r.code} class="wa-card" draggable onDragStart={e=>{
           drag.current=r.code;e.dataTransfer.setData('text/plain',r.code);e.dataTransfer.effectAllowed='move'
         }} onDragEnd={()=>drag.current=null} onDragOver={e=>{if(drag.current)e.preventDefault()}}
           onDrop={e=>{e.preventDefault();if(drag.current)move(drag.current,r.code);drag.current=null}}
           onContextMenu={e=>{e.preventDefault();edit(r)}}>
           <button class="wa-account" aria-label={'切换到助理 '+r.code} aria-pressed={r===row}
-            title={title(r)+' · '+r.code+' · '+status} onClick={()=>choose(r)}>
-            <span class="wa-avatar" aria-hidden="true">{r.photo?<img src={r.photo} alt=""/>:Array.from(title(r).replace(/^助理 /,''))[0]}</span>
+            title={title(r)+' · '+r.code+' · '+status+(issue?' · '+issue.error:'')} onClick={()=>{search('');choose(r)}}>
+            <AccountAvatar row={r}/>
             <span class="wa-who"><strong>{r.pinned&&<Pin/>}{title(r)}</strong>
               <small><span class={status==='已登录'?'wa-online':''}>{status}</span>{r.phoneTail?' · '+r.phoneTail:r.alias||r.nickname?' · '+r.code:''}</small>
+              {issue&&<small class="wa-issue">采集已停</small>}
             </span>
             {!!count&&<span class="wa-unread" title={(page?.unread!=null?'WhatsApp 未读 ':'已采集的未读会话 ')+count}>{count>99?'99+':count}</span>}
           </button>

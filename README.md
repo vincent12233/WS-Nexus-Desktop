@@ -35,15 +35,15 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 Get-ChildItem -File | Where-Object Name -Match '^WS-Nexus-[0-9]+[.][0-9]+[.][0-9]+-Windows-x64-Setup[.]exe$' | Get-FileHash -Algorithm SHA256
 ```
 
-v0.2.29 沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
+v0.2.29 和 v0.2.30 沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
 
-v0.2.29 的发布范围仅限 Windows x64 手动安装包。[macOS 源码与打包说明](next/Mac/README.md)
+v0.2.29 和 v0.2.30 的发布范围仅限 Windows x64 手动安装包。[macOS 源码与打包说明](next/Mac/README.md)
 
 ## Code signing policy
 
 [Windows 代码签名政策](docs/CODE_SIGNING.md) · [隐私政策 / Privacy policy](docs/PRIVACY.md)
 
-仅 v0.2.29 沿用原发布机的本机签名流程。此后的 Windows 正式版须经 SignPath Foundation 批准并通过签名校验。请对照各版说明核验安装器。
+v0.2.29 和 v0.2.30 沿用原发布机的本机签名流程。此后的 Windows 正式版须经 SignPath Foundation 批准并通过签名校验。请对照各版说明核验安装器。
 
 ## 许可证
 

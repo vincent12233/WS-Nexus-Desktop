@@ -68,9 +68,14 @@ using System.Reflection;
     $zip = Join-Path $stage $name
     python -X utf8 next/tests/windows_package.py $zip
     [void][IO.Directory]::CreateDirectory($dist)
-    # Rehearse the 0.2.29 NSIS step on a Windows runner before handing the ZIP to the
+    # Rehearse the NSIS step on a Windows runner before handing the ZIP to the
     # original workstation. The unsigned rehearsal executable never enters dist or a release.
-    if (!$signed -and $env:GITHUB_ACTIONS -ceq 'true' -and $version -ceq '0.2.29') {
+    $rehearseInstaller = $false
+    if (!$signed -and $env:GITHUB_ACTIONS -ceq 'true') {
+        . "$PSScriptRoot/stable-release.ps1"
+        $rehearseInstaller = (Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64'
+    }
+    if ($rehearseInstaller) {
         . "$PSScriptRoot/signpath/verify.ps1"
         . "$PSScriptRoot/windows-installer.ps1"
         try {

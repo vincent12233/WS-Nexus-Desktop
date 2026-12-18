@@ -6,7 +6,8 @@ param(
     [string]$MakeNsis,
     [string]$SevenZip,
     [string]$Python = 'python',
-    [switch]$Publish
+    [switch]$Publish,
+    [hashtable]$Result
 )
 . "$PSScriptRoot/stable-release.ps1"
 if (!$IsWindows) { throw '需要 Windows 发布电脑。' }
@@ -122,6 +123,10 @@ try {
     if (!$Publish) { return }
 
     $plan = Get-ReleasePlan $commit
+    $existing = Invoke-RestMethod "$api/releases?per_page=100" -Headers $headers
+    if ($existing | Where-Object { $_.tag_name -ceq $plan.tag_name }) {
+        throw "该版本已有草稿或正式版，请核对发布状态，勿重复提交。"
+    }
     $draft = Invoke-RestMethod "$api/releases" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ($plan | ConvertTo-Json)
     Write-Host "待发布草稿 $($draft.id)"
     foreach ($file in (Get-Item $setup,$zip,"$output/SHA256SUMS.txt")) {
@@ -145,5 +150,9 @@ try {
     Assert-ReleaseSignature $pin $proof $approval
     $request = @{ ref = 'main'; inputs = @{ draft = "$($draft.id)"; approval = $approval } }
     Invoke-RestMethod "$api/actions/workflows/publish-stable.yml/dispatches" -Headers $headers -Method Post -ContentType 'application/json' -Body ($request | ConvertTo-Json)
+    if ($null -ne $Result) {
+        $Result.DraftId = $draft.id
+        $Result.Assets = $output
+    }
     Write-Host "已提交正式发布请求，请查看 https://github.com/$repo/actions/workflows/publish-stable.yml"
 } finally { Pop-Location }

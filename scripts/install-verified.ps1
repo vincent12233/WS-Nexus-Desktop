@@ -1,0 +1,219 @@
+#requires -Version 7.4
+# Dot-source only. The caller supplies the SHA-256 and commit verified by the publisher.
+function Assert-UpgradePath([string]$Path) {
+    if (![IO.Path]::IsPathFullyQualified($Path) -or $Path.StartsWith('\\') -or
+        [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path)).DriveType -eq 'Network') {
+        throw '升级文件必须使用本机绝对路径。'
+    }
+    for ($part = [IO.Path]::GetFullPath($Path); $part; $part = [IO.Path]::GetDirectoryName($part)) {
+        try {
+            if ([IO.File]::GetAttributes($part).HasFlag([IO.FileAttributes]::ReparsePoint)) {
+                throw '文件或目录是链接，已停止升级。'
+            }
+        } catch [IO.FileNotFoundException] {} catch [IO.DirectoryNotFoundException] {}
+    }
+}
+
+function Assert-UpgradeHash([string]$Path, [string]$Hash) {
+    Assert-UpgradePath $Path
+    if (!$Hash -or (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Hash) {
+        throw "文件 SHA-256 校验失败，请保留原文件并核对。$Path"
+    }
+}
+
+function Get-UpgradeVersion([string]$Path) {
+    $info = (Get-Item -LiteralPath $Path).VersionInfo
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    # The original project certificate is self-signed. Do not change the Windows trust store.
+    if ($info.ProductName -cne 'WS Nexus' -or $sig.SignatureType -ne 'Authenticode' -or
+        !$sig.TimeStamperCertificate -or !$sig.SignerCertificate -or
+        $sig.Status -notin 'Valid','NotTrusted','UnknownError' -or
+        $sig.SignerCertificate.GetCertHashString('SHA256') -cne '785E9E69FED514405D109048B4571CB609690F4E9561F0072212CFEAFC551057') {
+        throw "项目签名、时间戳或产品名不符。$Path"
+    }
+    return $info.ProductVersion
+}
+
+function Get-UpgradePaths {
+    if (!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64' -or
+        [Environment]::OSVersion.Version.Build -lt 22621) { throw '请使用 Windows 11 x64（22621 或以上）和 64 位 PowerShell 7.4 或以上版本。' }
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    $menu = [Environment]::GetFolderPath('Programs')
+    return @{
+        Root = Join-Path $local 'Programs/WSNexus-Next'
+        Link = Join-Path $menu 'WS Nexus.lnk'
+        Database = Join-Path $local 'WSNexus-Next/workspace.db'
+        Copies = Join-Path $local 'WSNexus-Upgrade-Backups'
+    }
+}
+
+function Get-UpgradeInstallation($Paths) {
+    Assert-UpgradePath $Paths.Link
+    if (![IO.File]::Exists($Paths.Link)) { throw '找不到开始菜单的 WS Nexus 快捷方式，请核对原安装用户。' }
+    $shell = New-Object -ComObject WScript.Shell
+    $target = $shell.CreateShortcut($Paths.Link).TargetPath
+    $folder = [IO.Path]::GetDirectoryName($target)
+    $id = [IO.Path]::GetFileName($folder)
+    if ($id -notmatch '\A[0-9a-f]{32}\z' -or $target -ine (Join-Path $Paths.Root "$id/Nexus.Windows.exe")) {
+        throw '开始菜单未指向标准安装目录。'
+    }
+    Assert-UpgradePath $target
+    $stamp = Join-Path $folder 'installed.json'
+    Assert-UpgradePath $stamp
+    $record = [IO.File]::ReadAllText($stamp) | ConvertFrom-Json
+    if ($record.Schema -ne 12 -or $record.Version -notin '0.2.29.0','0.2.30.0' -or $record.Digest -cnotmatch '\A[0-9A-F]{64}\z') {
+        throw '只支持原正式版 0.2.29 升级到 0.2.30，资料库格式须为 v12。'
+    }
+    Assert-UpgradeHash (Join-Path $folder 'Nexus.files.sha256') $record.Digest
+    $version = Get-UpgradeVersion $target
+    if ($record.Version -eq '0.2.29.0') {
+        if ($record.Digest -cne 'DD34DFD8325E987C7ABDD2B6118BB4AF9F86D0819F4482BE02AD9B252ADB7DB2' -or
+            $version -cne '0.2.29+c0a994401d376fc5ebf6b69da3ab8a0a829043d0') { throw '需要原正式版 0.2.29，当前安装与原版不符。' }
+        Assert-UpgradeHash $target 'D28267CFFFE35C4C607E6F03C75504EE30FC45D38C41A44B0BDD1CBE63865EA3'
+    } elseif ($version -cnotmatch '\A0\.2\.30\+[0-9a-f]{40}\z') { throw '已安装的 0.2.30 与安装记录不符。' }
+    return @{ Id=$id; Target=$target; Digest=$record.Digest; Previous=$record.Previous; Version=$version
+        Stamp=$stamp; StampHash=(Get-FileHash -LiteralPath $stamp).Hash }
+}
+
+function Assert-UpgradeWorkspace([string]$File) {
+    if (Get-Process -Name Nexus.Windows -ErrorAction SilentlyContinue) {
+        throw '请在 WS Nexus 托盘菜单选择「完全退出」，稍后重试。'
+    }
+    Assert-UpgradePath $File
+    if (![IO.File]::Exists($File)) { throw '未找到当前用户的正式工作区，已停止升级。' }
+    foreach ($suffix in '-wal','-shm','-journal') {
+        if (Test-Path -LiteralPath ($File+$suffix)) { throw '存在数据库日志，请用原程序正常打开并完全退出，切勿手动删除日志。' }
+    }
+}
+
+function Test-VerifiedUpgrade {
+    $ErrorActionPreference = 'Stop'
+    $paths = Get-UpgradePaths
+    $existing = Get-UpgradeInstallation $paths
+    if ($existing.Version.StartsWith('0.2.30+')) { return 'Installed' }
+    Assert-UpgradeWorkspace $paths.Database
+    Assert-UpgradePath $paths.Copies
+    return 'Ready'
+}
+
+function Backup-UpgradeWorkspace([IO.FileStream]$Source,[string]$Destination) {
+    Assert-UpgradePath $Destination
+    if ($Source.Length -lt 512) { throw '工作区文件为空或太小，已停止。' }
+    $header = [byte[]]::new(16)
+    $Source.ReadExactly($header,0,$header.Length)
+    if ([Text.Encoding]::ASCII.GetString($header).StartsWith('SQLite format 3')) { throw '检测到未加密的数据库，已停止。' }
+    $Source.Position = 0
+    $folder = Join-Path $Destination ((Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($folder)
+    Assert-UpgradePath $folder
+    $path = Join-Path $folder 'workspace.db'
+    $temp = $path+'.partial'
+    $stream = [IO.File]::Open($temp,'CreateNew','Write','None')
+    try { $Source.CopyTo($stream); $stream.Flush($true) } finally { $stream.Dispose() }
+    $Source.Position = 0
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Source))
+    Assert-UpgradeHash $temp $hash
+    [IO.File]::Move($temp,$path)
+    [IO.File]::WriteAllText((Join-Path $folder 'SHA256SUMS.txt'),"$hash  workspace.db"+[Environment]::NewLine)
+    Write-Host "已保存并核对本机加密库副本，位置为 $path"
+    return @{File=$path; Hash=$hash}
+}
+
+function Get-UpgradePayload([string]$Setup,[string]$ExpectedHash,[string]$Version) {
+    Assert-UpgradeHash $Setup $ExpectedHash
+    if ((Get-UpgradeVersion $Setup) -cne $Version) { throw '安装器版本号与正式版提交不符。' }
+    $folder = [IO.Path]::GetDirectoryName($Setup)
+    $zipName = 'WS-Nexus-0.2.30-Windows-x64.zip'
+    $zip = Join-Path $folder $zipName
+    $sums = Join-Path $folder 'SHA256SUMS.txt'
+    Assert-UpgradePath $zip
+    Assert-UpgradePath $sums
+    $rows = [IO.File]::ReadAllLines($sums)
+    if ($rows.Count -ne 2 -or $rows[0] -cne "$($ExpectedHash.ToLowerInvariant())  $([IO.Path]::GetFileName($Setup))" -or
+        $rows[1] -cnotmatch '\A([a-f0-9]{64})  WS-Nexus-0\.2\.30-Windows-x64\.zip\z') { throw '发布摘要清单无效。' }
+    $zipHash = $Matches[1]
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        Assert-UpgradeHash $zip $zipHash
+        $index = @($archive.Entries | Where-Object FullName -eq 'Nexus.files.sha256')
+        $app = @($archive.Entries | Where-Object FullName -eq 'Nexus.Windows.exe')
+        if ($index.Count -ne 1 -or $app.Count -ne 1 -or $index[0].Length -gt 2MB) { throw 'ZIP 中缺少唯一的发布清单或主程序。' }
+        $entry = $index[0].Open()
+        try { $manifest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($entry)) } finally { $entry.Dispose() }
+        $reader = [IO.StreamReader]::new($index[0].Open())
+        try { $items = [regex]::Matches($reader.ReadToEnd(),'(?m)^([A-F0-9]{64})  Nexus\.Windows\.exe\r?$') } finally { $reader.Dispose() }
+        $entry = $app[0].Open()
+        try { $appHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($entry)) } finally { $entry.Dispose() }
+        if ($items.Count -ne 1 -or $items[0].Groups[1].Value -cne $appHash) { throw 'ZIP 中的主程序与发布清单不符。' }
+        return @{Manifest=$manifest; AppHash=$appHash}
+    } finally { $archive.Dispose() }
+}
+
+function Assert-UpgradeResult($Install,$Payload,[string]$Version) {
+    if ($Install.Version -cne $Version -or $Install.Digest -cne $Payload.Manifest) {
+        throw '当前版本或程序清单与本次发布不符，请核对安装记录，勿重复安装。'
+    }
+    Assert-UpgradeHash $Install.Target $Payload.AppHash
+}
+
+function Install-VerifiedRelease {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Setup,
+        [Parameter(Mandatory)][string]$ExpectedHash,
+        [Parameter(Mandatory)][string]$Commit
+    )
+    $ErrorActionPreference = 'Stop'
+    if ($ExpectedHash -cnotmatch '\A[0-9a-fA-F]{64}\z' -or $Commit -cnotmatch '\A[0-9a-f]{40}\z' -or
+        [IO.Path]::GetFileName($Setup) -cne 'WS-Nexus-0.2.30-Windows-x64-Setup.exe') { throw '请核对正式安装器路径、SHA-256 和提交号。' }
+    $paths = Get-UpgradePaths
+    Assert-UpgradePath $Setup
+    $Setup = [IO.Path]::GetFullPath($Setup)
+    $version = "0.2.30+$Commit"
+    $gate = $lease = $db = $null
+    # Keep the verified executable open without write/delete sharing through process exit.
+    $lockedSetup = [IO.File]::Open($Setup,'Open','Read','Read')
+    try {
+        $payload = Get-UpgradePayload $Setup $ExpectedHash $version
+        $before = Get-UpgradeInstallation $paths
+        if ($before.Version.StartsWith('0.2.30+')) {
+            Assert-UpgradeResult $before $payload $version
+            Write-Host '已安装并核对相同的 0.2.30 正式版，未重复安装。'
+            return
+        }
+        $workspace = $paths.Database
+        Assert-UpgradeWorkspace $workspace
+        foreach ($suffix in '.session.gate','.session') { Assert-UpgradePath ($workspace+$suffix) }
+        $gate = [IO.File]::Open(($workspace+'.session.gate'),'OpenOrCreate','ReadWrite','None')
+        $lease = [IO.File]::Open(($workspace+'.session'),'OpenOrCreate','ReadWrite','None')
+        $db = [IO.File]::Open($workspace,'Open','Read','None')
+        Assert-UpgradeWorkspace $workspace
+        $saved = Backup-UpgradeWorkspace $db $paths.Copies
+        Assert-UpgradeWorkspace $workspace
+        if ((Get-UpgradeInstallation $paths).Id -ine $before.Id) { throw '开始菜单已变化，请重新核对原安装。' }
+        Assert-UpgradeHash $Setup $ExpectedHash
+        Write-Host '请确认安装 0.2.29 → 0.2.30。关闭安装结果提示后，请等此处完成核对再打开 WS Nexus。'
+        $process = Start-Process -FilePath $Setup -WorkingDirectory ([IO.Path]::GetDirectoryName($Setup)) -Wait -PassThru
+        $db.Position = 0
+        if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($db)) -cne $saved.Hash) {
+            throw '主库文件摘要发生变化，请保留副本并核对。'
+        }
+        Assert-UpgradeHash $saved.File $saved.Hash
+        Assert-UpgradeHash $before.Stamp $before.StampHash
+        Assert-UpgradeHash ([IO.Path]::Combine([IO.Path]::GetDirectoryName($before.Target),'Nexus.files.sha256')) $before.Digest
+        $after = Get-UpgradeInstallation $paths
+        if ($after.Id -ieq $before.Id) {
+            if ($process.ExitCode -eq 0) { throw '安装已取消或未切换，原版仍在使用，备份已保留。' }
+            throw "安装失败，原版仍在使用，备份已保留。退出码 $($process.ExitCode)。"
+        }
+        if ($after.Previous -ine $before.Id) { throw '旧版回退记录不符，请保留备份并核对，勿重复安装。' }
+        Assert-UpgradeResult $after $payload $version
+        if ($process.ExitCode -ne 0) { throw "程序已切换，但安装器返回 $($process.ExitCode)。请核对安装提示，勿重复安装。" }
+    } finally {
+        if ($db) { $db.Dispose() }
+        if ($lease) { $lease.Dispose() }
+        if ($gate) { $gate.Dispose() }
+        $lockedSetup.Dispose()
+    }
+    Write-Host '已升级至 0.2.30。已核对主程序、回退记录、工作区和备份，请从开始菜单打开 WS Nexus。' -ForegroundColor Green
+}

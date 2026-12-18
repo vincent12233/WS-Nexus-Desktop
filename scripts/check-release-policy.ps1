@@ -40,8 +40,10 @@ $example.SignerCertificate.Issuer = $example.SignerCertificate.Subject
 Assert-Blocked { Assert-FoundationSigner $example }
 
 . "$PSScriptRoot/windows-installer.ps1"
-if ((Get-ReleaseArtifactName '0.2.29') -cne 'Build-Windows-X64') { throw '项目证书构建来源错误。' }
-foreach ($other in '0.2.28','0.2.30','0.2.29-rc','0.2.290','1.0.0') {
+foreach ($allowed in '0.2.29','0.2.30') {
+    if ((Get-ReleaseArtifactName $allowed) -cne 'Build-Windows-X64') { throw "项目证书构建来源错误 $allowed" }
+}
+foreach ($other in '0.2.28','0.2.31','0.2.29-rc','0.2.290','0.2.300','0.2.030','v0.2.30','0.2.30-rc','0.2.30+build',"0.2.30`n",'1.0.0') {
     if ((Get-ReleaseArtifactName $other) -cne 'Signed-Windows-X64') { throw "错误允许项目签名 $other" }
 }
 $local = @{ Status='NotTrusted'; SignatureType='Authenticode'; SignerCertificate=$pin; TimeStamperCertificate=$true }
@@ -57,25 +59,43 @@ Assert-Blocked { Assert-LocalReleaseSigner $badLocal $pin }
 $badLocal = $local.Clone()
 $badLocal.TimeStamperCertificate = $null
 Assert-Blocked { Assert-LocalReleaseSigner $badLocal $pin }
-Assert-Blocked { Set-LocalReleaseSignature 'missing' '0.2.30' ('a'*40) 'missing' $pin }
+try {
+    Set-LocalReleaseSignature 'missing' '0.2.31' ('a'*40) 'missing' $pin
+    throw '未拦截后续版本的项目签名。'
+} catch {
+    if ($_.Exception.Message -cne '此版本不允许使用原项目证书签名。') { throw }
+}
+
+$notes = Get-ReleaseDescription '0.2.30' ('a'*40)
+foreach ($required in '归档列表','删除账号','历史消息保留','加密备份','沿用 0.2.29 的 v12','未知发布者','WS-Nexus-0.2.30-Windows-x64-Setup.exe') {
+    if (!$notes.Contains($required)) { throw "0.2.30 发布说明缺失 $required" }
+}
+if ($notes.Contains('SignPath') -or !(Get-ReleaseDescription '0.2.29' ('a'*40)).Contains('边同步边回复') -or
+    !(Get-ReleaseDescription '0.2.31' ('a'*40)).Contains('SignPath Foundation')) {
+    throw '发布说明与版本或签名策略不符。'
+}
 
 $version = Get-StableVersion
 Assert-NewVersion '0.10.0' 'v0.9.10'
+Assert-NewVersion '0.2.30' 'v0.2.29'
+Assert-Blocked { Assert-NewVersion '0.2.30' 'v0.2.30' }
 foreach ($bad in '0.2.27','0.2.26','0.2.28-rc.1','0.2.28-alpha','0.2.28-beta','0.2.28-test',
     '0.2.28-preview','0.2.28+build','0.2.28测试版','0.2.028','0.2.28.1','v0.2.28',"0.2.28`n") {
     Assert-Blocked { Assert-NewVersion $bad 'v0.2.27' }
 }
 
-$plan = @{tag_name="v$version"; name='WS Nexus'; target_commitish='a'*40; draft=$true; prerelease=$false}
-$draft = $plan.Clone()
-$draft.id = 123
-$stem = "WS-Nexus-$version-Windows-x64"
-$draft.assets = foreach ($file in "$stem-Setup.exe","$stem.zip",'SHA256SUMS.txt') {
-    @{ name=$file; size=10; state='uploaded'; digest='sha256:'+('a'*64) }
+foreach ($sample in '0.2.29','0.2.30','0.2.31',$version) {
+    $plan = @{tag_name="v$sample"; name='WS Nexus'; target_commitish='a'*40; draft=$true; prerelease=$false}
+    $draft = $plan.Clone()
+    $draft.id = 123
+    $stem = "WS-Nexus-$sample-Windows-x64"
+    $draft.assets = foreach ($file in "$stem-Setup.exe","$stem.zip",'SHA256SUMS.txt') {
+        @{ name=$file; size=10; state='uploaded'; digest='sha256:'+('a'*64) }
+    }
+    $proof = Get-ReleaseProof $plan $draft
+    $expectedDomain = if ($sample -cin '0.2.29','0.2.30') { 'WS-Nexus-Desktop/stable/v1' } else { 'WS-Nexus-Desktop/stable/signpath/v2' }
+    if ([Text.Encoding]::UTF8.GetString($proof).Split("`n")[0] -cne $expectedDomain) { throw "发布签名版本错误 $sample" }
 }
-$proof = Get-ReleaseProof $plan $draft
-$expectedDomain = if ($version -ceq '0.2.29') { 'WS-Nexus-Desktop/stable/v1' } else { 'WS-Nexus-Desktop/stable/signpath/v2' }
-if ([Text.Encoding]::UTF8.GetString($proof).Split("`n")[0] -cne $expectedDomain) { throw '发布签名版本错误。' }
 $key = [Security.Cryptography.RSA]::Create(2048)
 $padding = [Security.Cryptography.RSASignaturePadding]::Pss
 $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Memory', $key, 'SHA256', $padding)

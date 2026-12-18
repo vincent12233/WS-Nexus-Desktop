@@ -669,7 +669,8 @@ public static partial class Assistant
             )
             SELECT c.account,c.phone,c.waiting,c.last,c.total,coalesce(p.outgoing,0),coalesce(substr(p.body,1,160),''),
                 a.ack,coalesce(p.id,0),c.draft,c.unread,
-                CASE WHEN c.waiting=0 THEN (SELECT generation FROM maintenance_account WHERE code=c.account) END
+                CASE WHEN c.waiting=0 THEN (SELECT generation FROM maintenance_account WHERE code=c.account) END,
+                coalesce((SELECT v.id FROM {Workspace.WaitingPortraitSource} WHERE v.account=c.account AND v.peer=c.phone),0)
             FROM page c LEFT JOIN as_pending p ON p.id=(
                 SELECT id FROM as_pending INDEXED BY as_waiting WHERE message IS NULL AND phone=c.phone AND account=c.account
                     AND stamp=c.last ORDER BY id DESC LIMIT 1)
@@ -680,7 +681,7 @@ public static partial class Assistant
                 total=r.GetInt32(4),outgoingLast=r.GetBoolean(5),preview=r.GetString(6),
                 delivery=r.IsDBNull(7)?"":Workspace.DeliveryLabel("observed",r.GetInt32(7)),lastPendingId=r.GetInt32(8),hasDraft=r.GetBoolean(9),
                 unread=r.GetInt32(10)>0,unreadMessages=r.GetInt32(10),
-                directoryOnly=r.GetInt32(2)==0,directoryGeneration=r.IsDBNull(11)?(long?)null:r.GetInt64(11)
+                directoryOnly=r.GetInt32(2)==0,directoryGeneration=r.IsDBNull(11)?(long?)null:r.GetInt64(11),portraitId=r.GetInt64(12)
             },args.Text("account",30),args.Text("query"),args.Int("offset"),args.Flag("unreadOnly"),args.Flag("draftOnly"));
         return new {rows,total=rows.FirstOrDefault()?.total??0};
     }
@@ -815,7 +816,8 @@ public static partial class Assistant
             SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_waiting_unread u ON u.pending=p.id
             WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL LIMIT 1
             """,values[0],values[1])!=0;
-        return new {rows,total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,composer,unread,deleted};
+        long portraitId=composer!=null?Workspace.WaitingPortraitId(sql,account,phone):0;
+        return new {rows,total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,composer,unread,deleted,portraitId};
     }
 
     internal static long LinkedThread(ModuleDb sql,int last,string account,string phone)=>sql.Id($"""

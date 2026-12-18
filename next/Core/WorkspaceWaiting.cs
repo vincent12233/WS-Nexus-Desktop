@@ -225,6 +225,7 @@ public static partial class Workspace
     internal static void LinkWaiting(ModuleDb sql,string account,string phone,long thread)
     {
         long generation=Maintenance.Generation(sql,account);
+        LinkWaitingPortrait(sql,account,phone,generation,thread);
         var draft=sql.Rows("""
             SELECT body,token FROM wa_waiting_draft WHERE account=$p0 AND peer=$p1 AND generation=$p2
             """,r=>new {text=r.GetString(0),token=r.GetString(1)},account,phone,generation).SingleOrDefault();

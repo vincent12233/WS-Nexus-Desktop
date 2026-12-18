@@ -6,7 +6,7 @@ internal sealed partial class DirectClient
 {
     // Each watch replaces the whole selection. Rechecking on dequeue also
     // discards buffered packets after unwatch or a connection change.
-    sealed record Selection(string Connection,Dictionary<string,string> Tokens,bool Members,bool Events,bool SendFiles);
+    sealed record Selection(string Connection,Dictionary<string,string> Tokens,bool Members,bool Events,bool SendFiles,bool Profiles);
     volatile Selection? selection;
 
     // A disconnect can race a scheduled refresh. Each new connection
@@ -26,20 +26,60 @@ internal sealed partial class DirectClient
     }
 
     internal bool WatchGroups(string connectionId,IEnumerable<(string jid,string token)> groups,bool members=false,bool events=false,bool sendFiles=false,
-        Func<string,bool>? receiveFiles=null)
+        Func<string,bool>? receiveFiles=null,bool profiles=false)
     {
         if(!GroupConnection(connectionId))return false;
-        if(role!="monitor" && (members || events))
+        if(role!="monitor" && (members || events) || profiles && !(members || events))
             throw new InvalidOperationException("仅专用监控号可接收名册和成员变动。");
         if(role=="monitor" && sendFiles)throw new InvalidOperationException("专用监控号不允许发送附件。");
         var rows=groups.Select(x=>new {x.jid,x.token,media=receiveFiles?.Invoke(x.jid)==true}).ToArray();
-        selection=new(connectionId,rows.ToDictionary(x=>x.jid,x=>x.token),members,events,sendFiles);
-        _=WriteGroups(new {action="watch-groups",connectionId,groups=rows,members,events,sendFiles},connectionId);
+        selection=new(connectionId,rows.ToDictionary(x=>x.jid,x=>x.token),members,events,sendFiles,profiles);
+        _=WriteGroups(new {action="watch-groups",connectionId,groups=rows,members,events,sendFiles,profiles},connectionId);
         return true;
     }
 
     bool Selected(string connectionId,string jid,string token)=>selection is {} current &&
         current.Connection==connectionId && current.Tokens.GetValueOrDefault(jid)==token;
+
+    ContactRequest? groupProfile;
+
+    // A profile is a reply to a single desktop-authorized roster row, never an unsolicited update.
+    internal async Task<(string Name,string Photo)> GroupProfile(string connectionId,string jid,string token,
+        string identity,string phone,bool name,bool photo,CancellationToken cancellation)
+    {
+        bool Allowed()=>role=="monitor" && GroupConnection(connectionId) && selection?.Profiles==true &&
+            Selected(connectionId,jid,token) && Phone(phone) && phone!=self;
+        if(!Allowed())return ("","");
+        var pending=new ContactRequest();
+        Interlocked.Exchange(ref groupProfile,pending);
+        var request=pending.Id;
+        try
+        {
+            await Write(new {action="group-profile",connectionId,request,jid,token,identity,phone,name,photo},connectionId,cancellation);
+            var data=await pending.Result.Task.WaitAsync(cancellation).ConfigureAwait(false);
+            if(!Allowed() || data.Text("connectionId")!=connectionId || data.Text("jid")!=jid ||
+                data.Text("token")!=token || data.Text("identity")!=identity || data.Text("phone")!=phone ||
+                data.Text("result")!="ok")throw new InvalidOperationException("无法核对成员资料。");
+            string label=name?WahaClient.GroupLabel(phone,data.Text("name",256)):"";
+            string image="";
+            if(photo && data.TryGetProperty("data",out var bytes) && bytes.ValueKind==JsonValueKind.String)
+            {
+                var encoded=bytes.GetString()!;
+                if(encoded.Length is >0 and <=699052)
+                    try { image=WahaClient.ContactImage(encoded,maxBytes:512*1024); }
+                    catch(Exception ex) when(ex is FormatException or InvalidOperationException) { }
+            }
+            return (label,image);
+        }
+        catch(OperationCanceledException) when(cancellation.IsCancellationRequested)
+        {
+            if(GroupConnection(connectionId) && !stop.IsCancellationRequested)
+                try { await Write(new {action="group-profile",connectionId,request,jid,token,identity,phone,cancel=true},connectionId,stop.Token); }
+                catch(Exception ex) when(ex is IOException or InvalidOperationException or OperationCanceledException) { }
+            throw;
+        }
+        finally { Interlocked.CompareExchange(ref groupProfile,null,pending); }
+    }
 
     internal void FetchGroupFile(JsonElement packet,bool allow)
     {
@@ -92,6 +132,7 @@ internal sealed partial class DirectClient
         if(role!="monitor")return kind is "group-text" or "group-media-offer" or "group-media" or "group-media-error";
         return kind switch {
             "roster"=>selection?.Members==true,
+            "group-profile-name"=>selection?.Profiles==true,
             "member-error"=>data.Flag("event")?selection?.Events==true:selection?.Members==true,
             "member-event"=>selection?.Events==true,
             "member-unavailable"=>true,
@@ -102,6 +143,13 @@ internal sealed partial class DirectClient
     bool GroupPacket(string kind,JsonElement data)
     {
         if(data.Text("connectionId")!=Connection)return false;
+        if(kind=="group-profile")
+        {
+            var pending=Volatile.Read(ref groupProfile);
+            if(role=="monitor" && pending!=null && data.Text("request")==pending.Id)
+                pending.Result.TrySetResult(data.Clone());
+            return false;
+        }
         if(kind=="monitor-result" && role=="monitor" && sending is {} action && data.Text("id")==action.Id)
         {
             if(data.Text("jid")==action.Target && data.Text("operation")==action.Grant && data.Flag("ok"))

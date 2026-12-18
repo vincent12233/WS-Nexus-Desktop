@@ -40,6 +40,8 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const [send,setSend]=useState(false)
   const [sendFiles,setSendFiles]=useState(false)
   const [media,setMedia]=useState(false)
+  const [portraits,setPortraits]=useState(true)
+  const canCollect=!seat&&background&&media
   const [suggestFill,setSuggestFill]=useState(!seat)
   const [fillWhenLinked,setFillWhenLinked]=useState(fromChat)
   const [operation,ask]=useState('')
@@ -179,7 +181,8 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     const job=op.current
     if(!job||!confirm)return
     show({...progress,phase:'syncing'})
-    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,sendFiles:seat&&send&&sendFiles})
+    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,...(canCollect?{portraits}:{}),
+      liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,sendFiles:seat&&send&&sendFiles})
   }
   function reset(transport=config.transport){
     setLiveEvents(false)
@@ -194,6 +197,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     if(page)go(page,{account,...target})
     refresh().catch(e=>notify(e.message))
   }
+  const authorize=editAuthorization||(()=>leave('enrich',{tab:'coverage',account,authorize:true}))
   const picker=<>
     <label class="field">接收范围<select value={range}
       onChange={e=>{selectRange(e.currentTarget.value);approve(false);identify('');setSend(false);setLiveEvents(false)}}>
@@ -204,7 +208,9 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     {single&&<label class="field">测试联系人号码<input value={peer} type="tel" autoComplete="off"
       placeholder="例如 +12025550123" maxLength={24} onInput={e=>{identify(e.currentTarget.value.replace(/[ ()-]/g,''));approve(false)}}/></label>}
     {direct&&<p class="mt-hint">所选私聊统一接收，包括已归档会话。{single?'单人模式不向手机请求完整历史。':!known&&'授权后先显示手机返回的会话，历史消息在后台补收。未匹配号码也可回复。'}</p>}
-    {config?.media&&<label><input type="checkbox" checked={media} onChange={e=>{setMedia(e.currentTarget.checked);approve(false)}}/> 本次允许媒体附件（含范围内的待关联号码，关闭授权后保留已下载文件）</label>}
+    {config?.media&&<label><input type="checkbox" checked={media} onChange={e=>{setMedia(e.currentTarget.checked);approve(false)}}/> 本次允许媒体附件（含待关联号码）
+      <br/><span class="mt-hint">持续接收时可选自动采集头像。关闭授权后保留已下载文件。</span>
+    </label>}
   </>
   const controls=phase==='setup' ? [...(direct&&config.remembered?['forget']:[]),...(seat?[]:['transport'])] :
     direct?[]:
@@ -220,7 +226,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
       {phase==='setup'&&!operation&&(blocked?<div class="mt-stack">
         <p>{config.paused?'接收已暂停。请在自动化中心检查本助理的接收范围。':'请先在助理授权中开启一对一聊天记录导入。不会开启模型或媒体权限。'}</p>
         {config.paused?<button class="btn" onClick={()=>leave('automation',{tab:'feeds'})}>查看接收范围</button>:
-          <button class="btn" onClick={editAuthorization||(()=>leave('enrich',{tab:'coverage',authorize:true}))}>检查助理授权</button>}
+          <button class="btn" onClick={authorize}>检查助理授权</button>}
       </div>:<form class="mt-stack" onSubmit={probe} autoComplete="off">
         {seat&&<label class="field">接入方式<select value={config.transport} onChange={e=>reset(e.currentTarget.value)}>
           <option value="waha">本机 WAHA</option><option value="device">设备直连</option>
@@ -244,6 +250,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         <p class="mt-hint">仅连接 127.0.0.1。请核实端口属于你的 WAHA 服务。密钥不保存到资料库。</p>
         </>}
         {(!direct||config.installed)&&<>
+        {!seat&&!config.media&&<p class="mt-hint">接收附件和采集会话头像需要媒体权限。<button class="link" type="button" onClick={authorize}>检查助理授权</button></p>}
         <label><input type="checkbox" checked={consent} onChange={e=>allow(e.currentTarget.checked)}/> 我允许检查此会话的登录身份</label>
         <div class="form-actions"><button class="btn primary" disabled={!!operation||!consent||direct&&(!valid(me)||invalidPeer(me))}>核对身份</button></div>
         </>}
@@ -259,6 +266,10 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
             {[5,15,30].map(n=><option key={n} value={n}>每 {n} 分钟检查一次</option>)}
           </select></label>
         </>}
+        {canCollect&&<div>
+          <label><input type="checkbox" checked={portraits} onChange={e=>{setPortraits(e.currentTarget.checked);approve(false)}}/> 自动采集会话头像</label>
+          <p class="mt-hint">仅采集接收范围内可见的头像。{!direct&&'仅使用本机 WAHA 返回的内嵌图片。'}待关联头像随会话保存，不单独建档。匹配客户后只补空头像。停止采集后保留已保存的图片。</p>
+        </div>}
         {!direct&&background&&!interval&&<>
           <label><input type="checkbox" checked={liveEvents} onChange={e=>{setLiveEvents(e.currentTarget.checked);approve(false)}}/> 接收 WAHA 实时通知 · 有新消息时提前同步</label>
           {liveEvents&&<p class="mt-hint">通知可能包含整个账号的消息。按所选范围同步，不保存通知正文。{!seat&&'已核实的私聊表情会关联到原消息。'}断开后仍定时检查。</p>}
@@ -273,7 +284,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           <br/><span class="mt-hint">待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</span>
         </label>}
         <p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>
-        <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
+        <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>
           <button class="btn primary" disabled={!confirm||invalidPeer(progress.phone)} onClick={start}>{seat?'读取群目录':'开始接收'}</button>
@@ -423,6 +434,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         </div>
         <div class="device-id">
           <strong>{r.account?'新增 '+(r.added+(direct||waiting?0:r.linked+r.pending))+' 条':'已核对 '+(r.members?r.checkedGroups:r.discovered)+' 个群'}</strong>
+          {r.role==='assistant'&&r.portraits&&<small>自动采集会话头像 · 已保存 {r.portraitsSaved} 张</small>}
           {personal&&(r.lastLive||r.lastHistory)?<>
             {r.lastLive&&<small>最近新消息　{r.lastLive}</small>}
             {r.lastHistory&&<small>最近历史　{r.lastHistory}</small>}

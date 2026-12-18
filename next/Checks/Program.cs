@@ -74,7 +74,7 @@ try
     WebProfileChecks.Run(root,secret);
     using (var db = DesktopSession.Connect(":memory:", "", true)) WorkspaceChecks.Run(db);
     using (var db = DesktopSession.Connect(Path.Combine(root,"numbers.db"),secret,true)) RegistryChecks.Run(db);
-    foreach(var run in new Action<Microsoft.Data.Sqlite.SqliteConnection>[] { CustomersChecks.Run, GroupsChecks.Run, BusinessChecks.Run, AssistantChecks.Run, IntegrationChecks.Run, ReportChecks.Run, MixedImportChecks.Run })
+    foreach(var run in new Action<Microsoft.Data.Sqlite.SqliteConnection>[] { ConversationPortraitChecks.Run, CustomersChecks.Run, GroupsChecks.Run, BusinessChecks.Run, AssistantChecks.Run, IntegrationChecks.Run, ReportChecks.Run, MixedImportChecks.Run })
     {
         using var suite = DesktopSession.Connect(":memory:", "", true);
         run(suite);

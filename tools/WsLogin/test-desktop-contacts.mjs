@@ -123,3 +123,74 @@ test('image and preview requests are independent and recheck consent before load
     assert.equal(packets.pop().result,'unavailable');
     assert.deepEqual(requests,['/image','/preview']);
 });
+
+const preview={...portrait,request:'2'.repeat(32),thumbnail:true};
+const capture={...preview,request:'3'.repeat(32),capture:true};
+test('background portraits have an independent preview-only slot with scoped cancellation',async t=>{
+    const {helper,packets,socket,ev,mode}=fixture();
+    mode.all=false;
+    ev.emit('contacts.upsert',[{id:peer,name:'saved',notify:'nickname'}]);
+    const sizes=[],files=[];
+    let gate;
+    socket.profilePictureUrl=async(id,size)=>{
+        sizes.push([id,size]);
+        await gate.promise;
+        return 'https://pps.whatsapp.net/'+size;
+    };
+    t.mock.method(globalThis,'fetch',async url=>{
+        files.push(url.pathname);
+        return new Response('synthetic');
+    });
+    for(const cancel of [capture,preview,portrait]){
+        gate=Promise.withResolvers();
+        const tasks=[portrait,preview,capture].map(args=>helper.lookup(args));
+        await Promise.resolve(); // let each request reach profilePictureUrl
+        await helper.lookup({...cancel,cancel:true});
+        gate.resolve();await Promise.all(tasks);
+        assert.deepEqual(sizes.splice(0),[[peer,'image'],[peer,'preview'],[peer,'preview']]);
+        assert.equal(files.splice(0).length,2);
+        assert.deepEqual(packets.map(p=>p.request).sort(),[portrait,preview,capture].filter(p=>p!==cancel).map(p=>p.request));
+        for(const row of packets.splice(0)){
+            assert.equal(row.result,'ok');
+            assert.equal(row.data,Buffer.from('synthetic').toString('base64'));
+            assert.equal(row.capture,row.request===capture.request);
+            assert.equal(row.thumbnail,row.request!==portrait.request);
+            assert.equal(row.name,row.thumbnail?undefined:'saved');
+            assert.equal(row.pushname,row.thumbnail?undefined:'nickname');
+        }
+    }
+});
+
+test('portrait capture respects permission changes, archive checks, identity, reset and the 512 KiB limit',async t=>{
+    const {helper,packets,socket,mode,blocked}=fixture();
+    const url='https://pps.whatsapp.net/preview';
+    let queries=0,downloads=0;
+    socket.profilePictureUrl=async()=>{queries++;return url;};
+    t.mock.method(globalThis,'fetch',async()=>{downloads++;return new Response(Buffer.alloc(512*1024+1));});
+    const deny=async fields=>{
+        await helper.lookup({...capture,...fields});
+        const row=packets.pop();
+        assert.equal(row.result,'unavailable');
+        assert.equal(row.data,undefined);
+    };
+    await helper.lookup({...capture,connectionId:'stale'});
+    assert.equal(packets.length,0);
+    await deny({phone:'+12025550121'});
+    await deny({thumbnail:false});
+    await deny({photo:false});
+    mode.all=false;await deny({phone:'+12025550122'});
+    mode.media=false;await deny();
+    mode.media=true;mode.ready=false;await deny();
+    mode.ready=true;blocked.add(peer);await deny();
+    assert.equal(queries,0);
+    blocked.clear();
+    await helper.lookup(capture);
+    assert.equal(packets.pop().data,'');
+    socket.profilePictureUrl=async()=>{mode.media=false;return url;};
+    await deny();
+    mode.media=true;
+    socket.profilePictureUrl=async()=>{helper.reset();return url;};
+    await helper.lookup(capture);
+    assert.equal(packets.length,0);
+    assert.equal(downloads,1);
+});

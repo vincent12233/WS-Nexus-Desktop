@@ -11,7 +11,7 @@ import {findTargetGroup,joinedDirectory} from './directory.mjs';
 import {randomUUID} from 'node:crypto';
 import {conversationDirectory,directHistory} from './chat-history.mjs';
 import {desktopHistory,groupText} from './desktop-history.mjs';
-import {deviceContacts,portraitData} from './contact.mjs';
+import {deviceContacts,portraitData,monitorProfiles} from './contact.mjs';
 import {deskReceipts} from './receipts.mjs';
 import {privateChannel,privateText,privateReaction} from './private-chat.mjs';
 import {mediaInbox,sendMedia} from './media.mjs';
@@ -29,6 +29,7 @@ const emit=(state,fields={})=>{
         return draining??=once(process.stdout,'drain').finally(()=>{draining=undefined;});
 };
 let desktopGroups=false,desktopPrivate=false,monitorActions=false,desktopConnection,privateHistoryWindow=0;
+let monitorSocket=makeSocket;
 let groupChat=false,allGroups=false,pinnedGroup='',mediaEnabled=false,privateMode=false,accountHistory=false,discover=false,scopes=[],control,targetTitle,watchSelection=new Map(),socket,timer,auth,stopped=false,revision=0,retries=0;
 function stop(){
     if(stopped)return;
@@ -228,7 +229,7 @@ function connect(restore){
             !Array.from(chats.values()).some(c=>!c.ignore(jid,auth.state.creds.me));
         return !watchSelection.has(jid);
     }
-    const create=(privateMode || groupChat || monitorActions)?makeWASocket:makeSocket;
+    const create=(privateMode || groupChat || monitorActions)?makeWASocket:monitorSocket;
     const current=create({...DEFAULT_CONNECTION_CONFIG,auth:auth.state,
         browser:Browsers.windows('Desktop'),logger:pino({level:'silent'}),
         fireInitQueries:false,markOnlineOnConnect:false,syncFullHistory:canSync(),
@@ -710,6 +711,7 @@ function connect(restore){
     socket=current;
     let syncing=false,refreshQueued=false,directoryTimer,joined=new Set(),pumping=false;
     const slots=new Map(),early=[];
+    const profiles=desktopGroups && !groupChat?monitorProfiles(current,{emit,selected,own:ownMember}):null;
     let haveDirectory=false;
 
     let identity,lastDirectoryRequest,readMembers=!desktopGroups,watchEvents=!desktopGroups;
@@ -760,6 +762,7 @@ function connect(restore){
                 try{
                     const roster=await readRoster(current.query,jid,desktopGroups?{withRoles:true,exclude:ownMember}:undefined);
                     if(live() && slots.get(jid)===slot){
+                        if(profiles?.enabled)for(const row of roster.people)profiles.observe(jid,slot.token,row,true);
                         emit('roster',{...roster,token:slot.token});slot.state=roster.complete?'ready':'partial';
                     }
                 }catch{
@@ -788,6 +791,7 @@ function connect(restore){
                         watchSelection.delete(jid);
                         slots.delete(jid);
                     }
+                    profiles?.prune(watchSelection,profiles.enabled);
                     history?.recheck();
                     return;
                 }
@@ -855,6 +859,7 @@ function connect(restore){
     if(!privateMode)control=async cmd=>{
         // An old process write may land after reconnect. It cannot grant access on the new socket.
         if(desktopGroups && (!online || !live() || cmd.connectionId!==connectionId))return;
+        if(cmd.action==='group-profile')return profiles?.lookup(cmd);
         if(files && cmd.action==='group-media-fetch')return files.take(cmd.request,cmd.allow===true);
         if(cmd.action==='monitor-action'){
             const {jid,id,operation,text}=cmd;
@@ -928,13 +933,17 @@ function connect(restore){
             if(desktopGroups){
                 if((groupChat && (cmd.members || cmd.events)) || (next.size && !haveDirectory))throw Error('invalid grant');
                 if(groupChat)for(const jid of next.keys())if(!joined.has(jid))next.delete(jid);
-                if(readMembers!==(cmd.members===true))slots.clear();
+                if(readMembers!==(cmd.members===true) || watchEvents!==(cmd.events===true)){
+                    profiles?.prune(null,false);
+                    if(readMembers!==(cmd.members===true))slots.clear();
+                }
                 readMembers=cmd.members===true;
                 watchEvents=cmd.events===true;
                 groupFiles=groupChat && cmd.sendFiles===true;
                 if(files)mediaRooms=new Set(cmd.groups.filter(row=>row.media===true).map(row=>row.jid));
             }
             watchSelection=next;
+            profiles?.prune(next,cmd.profiles===true && (readMembers || watchEvents));
             files?.recheck();
             history?.recheck();
             reconcile();
@@ -948,15 +957,17 @@ function connect(restore){
     }
     const onNotice=node=>{
         const jid=node.attrs?.from,token=watchSelection.get(jid);
-        if(!watchEvents || !token || !live() || (haveDirectory && !slots.has(jid)))return;
+        if(!watchEvents && !profiles?.enabled || !token || !live() || (haveDirectory && !slots.has(jid)))return;
         try{
             for(const event of membershipNotice(node,jid)){
                 if(desktopGroups && ownMember(event))continue;
+                if(watchEvents || event.kind==='退群')profiles?.observe(jid,token,event);
+                if(!watchEvents)continue;
                 if(haveDirectory)emit('member-event',{...event,token});
                 else if(early.length<8192)early.push({event,token});
                 else throw Error('notification buffer full');
             }
-        }catch{if(online)emit('member-error',{jid,token,event:desktopGroups||undefined});}
+        }catch{if(online && watchEvents)emit('member-error',{jid,token,event:desktopGroups||undefined});}
     };
     if(!privateMode && !(desktopGroups && groupChat))current.ws.on('CB:notification,type:w:gp2',onNotice);
     current.ev.on('creds.update',data=>{
@@ -1002,6 +1013,7 @@ function connect(restore){
             clearPrivate?.();
             files?.clear();
             contacts?.reset();
+            profiles?.close();
             clearTimeout(offlineTimer);
             pending.length=0;
             if(desktopGroups && groupChat && watchSelection.size)restore={identity,rooms:new Set(watchSelection.keys())};
@@ -1030,7 +1042,7 @@ function readSelection(rows=[]){
     }
     return map;
 }
-input.once('line',line=>{
+input.once('line',async line=>{
     try{
         const settings=JSON.parse(line);
         const {key,target,watchGroups,privateAccounts}=settings;
@@ -1044,6 +1056,10 @@ input.once('line',line=>{
             throw Error('invalid desktop scope');
         groupChat=settings.groupChat===true;
         monitorActions=desktopGroups && !groupChat && settings.monitorActions===true;
+        // The minimal socket has no profilePictureUrl. The chats layer adds
+        // the SDK's privacy-aware profile query without installing its message receiver.
+        if(desktopGroups && !groupChat && !monitorActions)
+            monitorSocket=(await import('@whiskeysockets/baileys/lib/Socket/chats.js')).makeChatsSocket;
         allGroups=settings.allGroups===true;pinnedGroup=settings.pinnedGroup??'';
         if(groupChat && (privateMode || !allGroups))throw Error("invalid group scope");
         if(desktopGroups && (!allGroups || watchSelection.size))throw Error('invalid desktop scope');

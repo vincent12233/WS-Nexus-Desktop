@@ -67,7 +67,7 @@ try {
 }
 
 $notes = Get-ReleaseDescription '0.2.30' ('a'*40)
-foreach ($required in '归档列表','删除账号','历史消息保留','加密备份','沿用 0.2.29 的 v12','未知发布者','WS-Nexus-0.2.30-Windows-x64-Setup.exe') {
+foreach ($required in '归档列表','删除账号','历史消息保留','加密备份','升级至 v13','0.2.29 和更早版本无法打开','未知发布者','WS-Nexus-0.2.30-Windows-x64-Setup.exe') {
     if (!$notes.Contains($required)) { throw "0.2.30 发布说明缺失 $required" }
 }
 if ($notes.Contains('SignPath') -or !(Get-ReleaseDescription '0.2.29' ('a'*40)).Contains('边同步边回复') -or

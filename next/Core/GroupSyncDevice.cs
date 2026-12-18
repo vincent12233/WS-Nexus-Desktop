@@ -47,6 +47,7 @@ internal sealed partial class GroupSync
                 {
                     EndSingle("cancelled","连接中断，恢复后将重新核对目录和名册。");
                     if(events){deviceInterruptions++;deviceEvents="retrying";}
+                    ResetProfiles();
                     awaiting.Clear();
                     watches.Clear();
                     directory.Clear();
@@ -82,6 +83,11 @@ internal sealed partial class GroupSync
                     continue;
                 }
                 if(changes.Count!=0)SaveEvents(db);
+                if(kind=="group-profile-name")
+                {
+                    if(profiles)ReceiveName(db,packet);
+                    continue;
+                }
                 if(kind=="directory")
                 {
                     if(phase!="directory" || packet.Text("request")!=directoryRequest)continue;
@@ -153,7 +159,7 @@ internal sealed partial class GroupSync
             foreach(var item in enabled)
             {
                 string jid=item.Key;
-                if(!refresh && watches.TryGetValue(jid,out var token))next.Add(jid,token);
+                if((!refresh || profiles && events && !members) && watches.TryGetValue(jid,out var token))next.Add(jid,token);
                 else if(refresh || phase!="directory" && (readMembers || events))
                 {
                     next.Add(jid,Guid.NewGuid().ToString("N"));
@@ -170,7 +176,7 @@ internal sealed partial class GroupSync
                         else skipped++;
                     }
             watches=next;
-            if(!device.WatchGroups(connection,watches.Select(row=>(row.Key,row.Value)),members,events))return;
+            if(!device.WatchGroups(connection,watches.Select(row=>(row.Key,row.Value)),members,events,profiles:profiles))return;
             if(events)deviceEvents="live";
             if(!refresh && phase!="roster")return;
             if(awaiting.Count==0)EndRound();

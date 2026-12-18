@@ -117,9 +117,12 @@ internal sealed partial class DeviceImport(object serial)
                     }
                 }
                 job.ExpireBook();
-                if(!job.Due) continue;
-                advanced|=job.PageReady;
-                job.Poll(db);
+                if(job.Due)
+                {
+                    advanced|=job.PageReady;
+                    job.Poll(db);
+                }
+                job.PollPortraits(db);
                 if(job.Committed){ revision++; job.Committed=false; }
             }
             catch(Exception e)

@@ -341,6 +341,9 @@ public static partial class Maintenance
                 binding=excluded.binding,nickname=excluded.nickname,generation=excluded.generation,transport=excluded.transport,
                 revision=excluded.revision,stamp=excluded.stamp
             """,code,role,enabled,scope,binding,generation,transport,revision+1,Stamp,nickname);
+        // A pending portrait is scoped to the device generation that supplied it.
+        if(operation is "bind" or "revoke" or "delete")
+            sql.Exec("DELETE FROM wa_waiting_portrait WHERE account=$p0",code);
         // The first binding of a local assistant explicitly confirms ownership of its history.
         if(operation=="bind" && known && role=="assistant")
             sql.Exec("UPDATE wa_waiting_draft SET generation=$p1 WHERE account=$p0 AND generation=0",code,generation);
@@ -738,6 +741,7 @@ public static partial class Maintenance
         "wa_change" => 10,
         "wa_incoming" or "wa_reaction" => 11,
         "wa_waiting_draft" or "wa_waiting_delivery" or "wa_waiting_block" or "wa_waiting_copy" or "wa_waiting_unread" or "wa_waiting_media" or "wa_fill_source" => 12,
+        "wa_waiting_portrait" => 13,
         _ => 1
     };
 

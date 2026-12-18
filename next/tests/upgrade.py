@@ -1,4 +1,4 @@
-"""Test a prior encrypted workspace. Pass its Bridge DLL and schema version (1 to 11)."""
+"""Test a prior encrypted workspace. Pass its Bridge DLL and schema version (1 to 12)."""
 from base64 import b64encode
 import hashlib
 import json
@@ -14,7 +14,7 @@ from pathlib import Path
 if not sys.platform.startswith("linux"):
     raise SystemExit("Only Linux HOME/XDG isolation is supported for this test.")
 schema = int(sys.argv[2]) if len(sys.argv) > 2 else 2
-latest = 12
+latest = 13
 assert 1 <= schema < latest
 old = Path(sys.argv[1]).resolve(strict=True)
 current = Path(__file__).resolve().parents[1] / "Bridge/bin/Release/net10.0/Nexus.Bridge.dll"

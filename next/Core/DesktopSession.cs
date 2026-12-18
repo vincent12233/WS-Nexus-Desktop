@@ -6,7 +6,12 @@ namespace Nexus;
 // One window owns one serial request stream and one non-pooled SQLCipher connection.
 public sealed class DesktopSession : IDisposable
 {
-    public const int SchemaVersion = 12;
+    public const int SchemaVersion = 13;
+    const string WaitingPortraitSchema = """
+        CREATE TABLE IF NOT EXISTS wa_waiting_portrait(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,account TEXT NOT NULL REFERENCES ws_account(code),
+            peer TEXT NOT NULL,generation INTEGER NOT NULL,photo TEXT NOT NULL,UNIQUE(account,peer));
+        """;
     const string ChangeSchema = """
         CREATE TABLE IF NOT EXISTS wa_change(
             pending INTEGER PRIMARY KEY REFERENCES as_pending(id) ON DELETE CASCADE,
@@ -38,7 +43,8 @@ public sealed class DesktopSession : IDisposable
         8 => UpgradeV9 + "\n" + Upgrade(9),
         9 => ChangeSchema + "\nPRAGMA user_version=10;\n" + Upgrade(10),
         10 => ReactionSchema + "\nPRAGMA user_version=11;\n" + Upgrade(11),
-        11 => Workspace.WaitingSchema + "\nPRAGMA user_version=12;",
+        11 => Workspace.WaitingSchema + "\nPRAGMA user_version=12;\n" + Upgrade(12),
+        12 => WaitingPortraitSchema + "\nPRAGMA user_version=13;",
         SchemaVersion => "",
         _ => throw new InvalidDataException("不支持此版本的资料库。")
     };
@@ -342,7 +348,7 @@ public sealed class DesktopSession : IDisposable
                 Workspace.Schema, Registry.Schema, Customers.Schema, Maintenance.Schema, Business.Schema,
                 Groups.Schema, Assistant.Schema, Automation.Schema, Desk.Schema, Analytics.Schema, MixedImport.Schema,
                 Workspace.DeliverySchema, DeviceImport.SyncSchema, SeatOnline.Schema, Workspace.PendingDeliverySchema, Workspace.RecentSchema,
-                SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, $"PRAGMA user_version={SchemaVersion};");
+                SeatOnline.MediaSchema, ChangeSchema, ReactionSchema, Workspace.WaitingSchema, WaitingPortraitSchema, $"PRAGMA user_version={SchemaVersion};");
             SqliteConnection Install()
             {
                 if (!create) Maintenance.KeepOriginal(connection,path,password,version);

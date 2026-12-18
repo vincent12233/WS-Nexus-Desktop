@@ -5,6 +5,7 @@
 .chat .person > .avatar { flex: none }
 .chat .device-person > .chat-portrait { margin-left:10px }
 .chat-thumbnail { width:36px; height:36px; flex:none }
+.chat .identity .chat-thumbnail { width:auto; height:auto }
 .chat-invite { font-size:13px; border-top:1px solid var(--rule); padding-top:10px }
 .chat-invite summary { cursor:pointer; color:var(--accent); margin-bottom:6px }
 .chat-book .chat-invite input { display:block; width:100%; margin:6px 0 }

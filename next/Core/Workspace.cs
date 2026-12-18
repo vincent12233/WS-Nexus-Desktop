@@ -101,7 +101,7 @@ public static partial class Workspace
     {
         if (args.ValueKind != JsonValueKind.Object)
             throw new ArgumentException("需要提供工作区参数。");
-        using var tx = db.BeginTransaction(deferred: action is "workspace.snapshot" or "workspace.thread" or "workspace.receipts" or "workspace.summary" or "workspace.directory" or "workspace.cards" or "workspace.portrait" or "workspace.handoff");
+        using var tx = db.BeginTransaction(deferred: action is "workspace.snapshot" or "workspace.thread" or "workspace.receipts" or "workspace.summary" or "workspace.directory" or "workspace.cards" or "workspace.portrait" or "workspace.waitingPortrait" or "workspace.handoff");
         var sql=new ModuleDb(db,tx);
         RequireIdentity(sql,args);
         if (action is "workspace.draft" or "workspace.record" or "workspace.suggest" or "workspace.decide")
@@ -113,6 +113,7 @@ public static partial class Workspace
             "workspace.directory" => work.Directory(args),
             "workspace.cards" => work.Cards(args),
             "workspace.portrait" => work.Portrait(args),
+            "workspace.waitingPortrait" => WaitingPortrait(sql,args),
             "workspace.recovery" => Recovery(sql,args),
             "workspace.thread" => work.Thread(args),
             "workspace.receipts" => work.DeliveryReceipts(args),

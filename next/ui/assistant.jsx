@@ -67,7 +67,7 @@ export function Authorize({accounts,initial,close,refresh,go}) {
       </select>
       <p>这些设置只对当前助理生效。开启归档后仍需手动选择文件或确认本机接收，不会自动连接设备或在线模型。</p>
       {[['archive','允许导入一对一聊天记录','只导入你能提供的文字，包括已归档和未读的记录。不会向对方发送已读回执。'],
-        ['media','允许接收私聊附件','单件上限 8 MiB。'],['model','允许 AI 分析当前助理的私聊','用于助手任务与多语言补档。在线调用或开启自动补档前，需另行确认范围和费用。'],
+        ['media','允许接收私聊附件','单件上限 8 MiB。连接助理并开启媒体附件和持续接收后，可选自动采集会话头像。'],['model','允许 AI 分析当前助理的私聊','用于助手任务与多语言补档。在线调用或开启自动补档前，需另行确认范围和费用。'],
         ['block','拦截包含中文的助理回复']].map(([key,label,note])=>
         <label key={key}><input type="checkbox" checked={record[key]} onChange={e=>update({[key]:e.currentTarget.checked})}/>{label}{note&&<small>{note}</small>}</label>)}
       <div class="form-grid">

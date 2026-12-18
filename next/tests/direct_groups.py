@@ -82,10 +82,19 @@ for await (const line of createInterface({input:process.stdin})){
             assert(groups.some(g=>g.id===jid))
             watch.set(jid,token)
             if(q.members && previous.get(jid)!==token && !existsSync(path('hold'))){
-                const people=[{identity:'12025550126@s.whatsapp.net',phone:'+12025550126'},{identity:'9988@lid',phone:''}]
+                const people=config.rosters?.[jid]??[{identity:'12025550126@s.whatsapp.net',phone:'+12025550126'},{identity:'9988@lid',phone:''}]
                 emit('roster',{jid,token,at:Math.floor(Date.now()/1000),people,complete:true})
             }
         }
+    }else if(q.action==='group-profile'){
+        if(q.cancel)continue
+        const {jid,token,request,identity,phone}=q
+        assert(monitor && watch.get(jid)===token && token)
+        assert.match(request,/^[0-9a-f]{32}$/)
+        assert.equal(typeof q.name,'boolean')
+        assert.equal(typeof q.photo,'boolean')
+        if(!existsSync(path('hold-profile')))emit('group-profile',{request,jid,token,identity,phone,
+            result:'ok',name:q.name?'设备显示名':'',data:q.photo?'__PNG__':''})
     }else if(q.action==='group-media-fetch'){
         assert(!monitor && q.request && typeof q.allow==='boolean')
     }else if(q.action==='monitor-action'){
@@ -107,11 +116,12 @@ class Fixture:
     def __init__(self, runtime):
         self.runtime = runtime
 
-    def profile(self, phone, qr=False, desktop=False):
+    def profile(self, phone, qr=False, desktop=False, rosters=None):
         self.run = self.runtime / uuid4().hex
         self.run.mkdir()
         groups = [dict(id=jid, title=TITLE) for jid in (FIRST, SECOND)]
-        profile = dict(run=self.run.name, phone=phone, qr=qr, groups=groups, monitor=phone == MONITOR, desktop=desktop)
+        profile = dict(run=self.run.name, phone=phone, qr=qr, groups=groups, monitor=phone == MONITOR, desktop=desktop,
+                       rosters=rosters)
         (self.runtime / "profile").write_text(json.dumps(profile))
         return self
 
@@ -554,15 +564,27 @@ def monitor_ui(context, home, fixture):
         fixture.emit("online")
         expect(dialog).to_contain_text(MONITOR)
         dialog.get_by_label("同步范围").select_option("members")
+        expect(dialog.get_by_label("查询并补齐成员姓名和头像")).to_be_checked()
+        dialog.get_by_label("默认建档渠道").fill("活动入口")
         dialog.get_by_label("我已核实").check()
         expect(button("开始同步")).to_be_disabled()
         assert not fixture.commands("groups-refresh")
         dialog.get_by_label("我允许读取").check()
         button("开始同步").click()
         expect(dialog).to_contain_text("本轮同步完成")
+        assert fixture.commands("group-profile")
+        with workspace(home) as read:
+            row, = read("customers.list")["rows"]
+            assert (row["name"], row["channel"]) == ("设备显示名", "活动入口")
+            assert read("customers.detail", id=row["id"])["photo"] == "data:image/png;base64," + solid_png()
         button("查看接收批次").click()
         expect(page.get_by_text("设备直连 · 群目录", exact=True).first).to_be_visible()
-        open_sync()
+        page.locator("nav [data-page=groups]").click()
+        panel = page.locator(".grp:visible")
+        expect(panel.locator(".grp-member")).to_contain_text("设备显示名")
+        expect(panel.locator(".grp-channel")).to_have_text("活动入口")
+        expect(panel.locator(".grp-member img.avatar")).to_be_visible()
+        panel.get_by_role("button", name="同步群组", exact=True).click()
         expect(method).to_have_value("device")
         expect(phone).to_have_value(MONITOR)
         expect(phone).to_be_disabled()

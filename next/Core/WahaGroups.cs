@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Nexus;
 
-// Participating group headers and the scoped v2 participant list only.
+// Participating group headers and the scoped v2 participant list.
 // Never derive a phone from a group key or an opaque @lid.
 internal sealed partial class WahaClient
 {
@@ -15,12 +15,9 @@ internal sealed partial class WahaClient
 
     internal static GroupMember MemberInfo(JsonElement row,string identity,string phone,string role)
     {
-        var name=Text(row,"name").Trim();
-        if(name=="")name=Text(row,"pushname").Trim();
-        var photo=Text(row,"photo");
-        if(photo=="")photo=Text(row,"profilePictureURL");
-        return new(identity,phone,role,name.Length is >0 and <=120 && !name.Any(char.IsControl)?name:null,
-            photo.Length<=3*1024*1024 && photo.StartsWith("data:image/",StringComparison.Ordinal)?photo:null);
+        var name=MemberName(row,phone);
+        var photo=MemberPhoto(row);
+        return new(identity,phone,role,name==""?null:name,photo==""?null:photo);
     }
     internal sealed record Headers(GroupHeader[] Rows,int Count);
     internal sealed record Roster(GroupMember[] Rows,int Skipped);

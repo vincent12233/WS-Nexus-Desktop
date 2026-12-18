@@ -16,6 +16,12 @@ export async function* downloadContentFromMessage(msg){
     process.stdout.write('MOCK group-download\\n');
     yield Buffer.from(msg.sample);
 }
+export class USyncQuery {
+    withUsernameProtocol(){this.protocol='username';return this}
+    withContext(context){this.context=context;return this}
+    withUser(user){this.user=user;return this}
+}
+export class USyncUser {withId(id){this.id=id;return this}}
 export default function makeSocket(config){
     const ev=new EventEmitter(),ws=new EventEmitter();
     const jid='123456789@g.us',owner='4242@lid',peer='12025550101@s.whatsapp.net';
@@ -44,7 +50,12 @@ export default function makeSocket(config){
         ev.emit('messages.upsert',{type:offline?'append':'notify',messages:[{
             key:{remoteJid:from,id,participant:peer,fromMe:false},message:{conversation:id},messageTimestamp:1730000000}]});
     });
-    let release,delayRoster,history,attempt=0,announce=false,failDirectory=false;
+    let release,delayRoster,delayPhoto,noLabel,history,attempt=0,announce=false,failDirectory=false;
+    globalThis.fetch=async(url,options)=>{
+        if(url.href!=='https://pps.whatsapp.net/synthetic' || options.redirect!=='error')throw Error('unexpected address');
+        mark('profile-download');
+        return new Response(Buffer.from('synthetic thumbnail'));
+    };
     function trigger(event){
         if(event==='fail-directory'){failDirectory=true;mark(event);return;}
         if(event==='backlog'){
@@ -134,6 +145,27 @@ export default function makeSocket(config){
             mark('archived');
             return;
         }
+        if(event==='no-label'){noLabel=true;mark(event);return;}
+        if(event==='conflict'){
+            ev.emit('contacts.update',[{id:peer,phoneNumber:'12025550102@s.whatsapp.net',notify:'Other'}]);
+            mark(event);
+            return;
+        }
+        if(event==='hold-photo'){delayPhoto=true;mark('held');return;}
+        if(event==='leave'){
+            ws.emit('CB:notification,type:w:gp2',{tag:'notification',attrs:{type:'w:gp2',from:jid,id:'leave',t:'1730000001'},
+                content:[{tag:'remove',content:people}]});
+            mark('left');
+            return;
+        }
+        if(event==='label'){
+            for(const from of [jid,peer,'456789@g.us'])ws.emit('CB:message',{
+                attrs:{from,participant:peer,notify:from===jid?'Public name':'Outside',id:'header'},
+                get content(){throw Error('must not inspect content')}
+            });
+            mark('labels-ready');
+            return;
+        }
         if(event==='contacts'){
             ev.emit('contacts.upsert',[{id:peer,name:'test'}, {id:jid,name:'group'}, {id:'4242@lid',phoneNumber:peer,name:'self'}]);
             mark('contacts-ready');
@@ -186,6 +218,18 @@ export default function makeSocket(config){
             if(jid==='34@lid')return '12025550102@s.whatsapp.net';
             mark('waiting-lid');await new Promise(r=>{release=r});
         }}},
+    async executeUSyncQuery(query){
+        if(query.user?.id!==peer || query.protocol!=='username' || query.context!=='background')
+            throw Error('unscoped contact query');
+        mark('username-query');
+        return {list:[{id:noLabel?'12025550102@s.whatsapp.net':peer,username:'Public user'}]};
+    },
+    async profilePictureUrl(target,type){
+        if(target!==peer || type!=='preview')throw Error('invalid portrait query');
+        mark('profile-query');
+        if(delayPhoto)await new Promise(r=>{release=r;});
+        return 'https://pps.whatsapp.net/synthetic';
+    },
     async resyncAppState(){if(failDirectory)throw Error('directory unavailable');},
     async readMessages(keys){
         mark('read '+JSON.stringify(keys));
@@ -291,7 +335,8 @@ export default function makeSocket(config){
 export {makeSocket};`;
 const mocks={
     '@whiskeysockets/baileys':socketModule,
-    '@whiskeysockets/baileys/lib/Socket/socket.js':socketModule,
+    '@whiskeysockets/baileys/lib/Socket/socket.js':"export function makeSocket(){throw Error('monitor requires the SDK profile socket')}",
+    '@whiskeysockets/baileys/lib/Socket/chats.js':"export {default as makeChatsSocket} from '@whiskeysockets/baileys'",
     '@whiskeysockets/baileys/lib/Utils/chat-utils.js':"export const extractSyncdPatches=async()=>({regular_low:{patches:[]}}),newLTHashState=()=>({version:0});",
     './auth.mjs':"export const inboxIdentity=me=>me.id,openAuth=()=>{let last=0;const creds={me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(at){last=at},historyRequested:()=>last,state:{creds},save(change){Object.assign(creds,change)}}}",
     pino:'export default ()=>({})',qrcode:'export default {}'
@@ -522,6 +567,106 @@ test('desktop monitor has separate roster and change grants and never emits conv
     assert(!calls.includes('archive-query'));
     assert.deepEqual(packets.filter(x=>x.state==='member-event').map(x=>[x.token,x.phone]),[[token,'+12025550101']]);
     assert(!packets.some(x=>x.state==='group-speech'||x.state==='group-text'));
+});
+
+const profile={action:'group-profile',jid,token,request:'1'.repeat(32),
+    identity:'12025550101@s.whatsapp.net',phone:'+12025550101',name:true,photo:true};
+
+test('monitor profile requests require a current watch, grant and the exact roster identity',{timeout:10000},async t=>{
+    const {write,until,packets,calls,simulate}=await run(t,false);
+    const grant={action:'watch-groups',groups:[{jid,token}],members:true};
+    write(grant);
+    await until('roster');
+    write(profile);
+    assert.equal((await until('group-profile')).result,'unavailable');
+    const next='e'.repeat(32);
+    write({...grant,groups:[{jid,token:next}],profiles:true});
+    const roster=await until('roster');
+    assert(!roster.people[0].photo);
+    const ask=async fields=>{
+        write({...profile,token:next,...fields});
+        return until('group-profile');
+    };
+    for(const fields of [{name:undefined},{photo:undefined},{phone:'+12025550102'},{identity:'33@lid'},{identity:'4242@lid',phone:'+12025550199'}])
+        assert.equal((await ask(fields)).result,'unavailable');
+    assert(!calls.includes('username-query') && !calls.includes('profile-query'));
+    const card=await ask({});
+    assert.equal(card.name,'Public user');
+    assert.equal(card.data,Buffer.from('synthetic thumbnail').toString('base64'));
+    assert.equal(card.result,'ok');
+    assert.equal(card.token,next);
+    assert(!JSON.stringify(packets).includes('pps.whatsapp.net'));
+    simulate('contacts');await until('contacts-ready');
+    const saved=await ask({photo:false});
+    assert.equal(saved.name,'test');
+    assert.equal(saved.data,'');
+    simulate('label');await until('labels-ready');
+    assert.equal((await ask({photo:false})).name,'Public name');
+    assert.equal((await ask({photo:false,name:false})).name,'');
+    assert.equal(calls.filter(c=>c==='username-query').length,1);
+    assert.equal(calls.filter(c=>c==='profile-query').length,1);
+    assert(!packets.some(p=>p.body || p.text || p.state==='group-speech' || p.state==='group-text'));
+    simulate('leave');await until('left');
+    assert.equal((await ask({})).result,'unavailable');
+    assert(!packets.some(p=>p.state==='member-event'));
+});
+
+test('a missing name can be supplied once by the same active member, never after a conflict or revoke',{timeout:15000},async t=>{
+    const {write,until,simulate,packets,directory}=await run(t,false);
+    const names=()=>packets.filter(p=>p.state==='group-profile-name');
+    simulate('no-label');await until('no-label');
+    for(const [i,source] of ['label','contacts','conflict','leave','cancel','new-token','unwatch','no-request','photo-only'].entries()){
+        const watch=String(i+1).repeat(32);
+        const grant={action:'watch-groups',groups:[{jid,token:watch}],members:true,profiles:true};
+        const command={...profile,token:watch,photo:false,name:source!=='photo-only'};
+        const before=names().length;
+        write(grant);await until('roster');
+        if(source!=='no-request'){
+            write(command);
+            const response=await until('group-profile');
+            assert.equal(response.result,'ok');
+            assert.equal(response.name,'');
+        }
+        if(source==='conflict'){simulate('conflict');await until('conflict');}
+        if(source==='leave'){simulate('leave');await until('left');}
+        if(source==='cancel'){write({...command,cancel:true});await directory();}
+        if(source==='unwatch'){write({...grant,groups:[]});await directory();}
+        if(source==='new-token'){write({...grant,groups:[{jid,token}]});await until('roster');}
+        if(source==='contacts'){simulate('contacts');await until('contacts-ready');}
+        simulate('label');await until('labels-ready');
+        simulate('label');await until('labels-ready');
+        if(source==='contacts' || source==='label'){
+            const row=names().at(-1);
+            assert.equal(names().length,before+1);
+            assert.equal(row.name,source==='contacts'?'test':'Public name');
+            assert.equal(row.jid,jid);
+            assert.equal(row.token,watch);
+            assert.equal(row.identity,profile.identity);
+            assert.equal(row.phone,profile.phone);
+            assert(!('body' in row || 'text' in row || 'data' in row));
+        }else assert.equal(names().length,before,source);
+    }
+});
+
+test('join alone may authorize a profile, a cancellation or unwatch cannot deliver a late photo',{timeout:10000},async t=>{
+    const {write,until,simulate,calls,packets,directory}=await run(t,false);
+    write({action:'watch-groups',groups:[{jid,token}],events:true,profiles:true});
+    await directory();
+    write(profile);
+    assert.equal((await until('group-profile')).result,'unavailable');
+    simulate('pulse');await until('member-event');
+    simulate('hold-photo');await until('held');
+    for(const [i,stop] of [{...profile,cancel:true},{action:'watch-groups',groups:[]}].entries()){
+        const request=String(i+3).repeat(32);
+        write({...profile,request,name:false});
+        await until('profile-query');
+        write({...stop,request});
+        await directory();
+        simulate('proceed');simulate('pulse');await until(i?'ignored':'enabled');
+        await directory();
+        assert(!packets.some(p=>p.state==='group-profile' && p.request===request));
+    }
+    assert(!calls.some(c=>['member-query','profile-download','username-query'].includes(c)));
 });
 
 test('monitor actions require opt-in and a joined group, never repeat a send or expose group content',{timeout:15000},async t=>{
@@ -943,6 +1088,23 @@ for(const scope of ['known','customers','single','all'])test('private reconnect 
     simulate({upsert:[]});await until('flushed');
     assert.deepEqual(packets.filter(p=>p.state==='desktop-ack').map(p=>p.id),['early']);
     assert.deepEqual(archiveRows(packets).map(r=>r.key).sort(),['append','notify']);
+});
+
+test('desktop portrait capture works for approved known numbers without an all-private grant',{timeout:10000},async t=>{
+    const {until,write,calls}=await run(t,'private');
+    const ask={action:'desktop-contact',request,phone:'+12025550101',photo:true,thumbnail:true,capture:true};
+    write({action:'sync-settings',directory:false,discover:false,automatic:false,known:[ask.phone]});
+    write(ask);
+    assert.equal((await until('desktop-contact')).result,'unavailable');
+    write({action:'media-setting',enabled:true});
+    write({...ask,phone:'+12025550102'});
+    assert.equal((await until('desktop-contact')).result,'unavailable');
+    write(ask);
+    const result=await until('desktop-contact');
+    assert.ok(result.capture && result.thumbnail && result.result==='ok');
+    assert.equal(result.data,Buffer.from('synthetic thumbnail').toString('base64'));
+    assert.equal(calls.filter(c=>c==='profile-download').length,1);
+    assert(!calls.includes('requested') && !calls.includes('send'));
 });
 
 test('known-only desktop private uses one fixed grant, no auto-history, directory, or unknown contacts',{timeout:15000},async t=>{

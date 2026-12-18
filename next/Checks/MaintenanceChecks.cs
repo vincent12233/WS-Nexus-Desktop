@@ -32,6 +32,7 @@ public static class MaintenanceChecks
         """,account)==1,"合成同步进度");
 
     internal static string PreviousSchema(int version) =>
+        (version<13 ? "DROP TABLE wa_waiting_portrait;" : "") +
         (version<12 ? "DROP TABLE wa_waiting_copy; DROP TABLE wa_waiting_unread; DROP TABLE wa_waiting_draft; DROP TABLE wa_waiting_delivery; DROP TABLE wa_waiting_media; DROP TABLE wa_fill_source;" : "") +
         (version<11 ? "DROP TABLE wa_reaction; DROP TABLE wa_incoming;" : "") +
         (version<10 ? "DROP TABLE wa_change;" : "") +
@@ -70,6 +71,41 @@ public static class MaintenanceChecks
           AND EXISTS (SELECT 1 FROM wa_waiting_media WHERE pending=11 AND filename='received.txt' AND attachment=X'4869')
           AND EXISTS (SELECT 1 FROM wa_fill_source WHERE pending=12 AND generation=1 AND auto_fill=$p0)
         """,!portable)==1;
+
+    const string Pixel="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    static long AddPortrait(ModuleDb sql,string account,long generation=1) => sql.Id("""
+        INSERT INTO wa_waiting_portrait(account,peer,generation,photo) VALUES($p0,'+12025550166',$p1,$p2) RETURNING id
+        """,account,generation,Pixel);
+    static bool HasPortrait(ModuleDb sql,string account,long id) => sql.Id("""
+        SELECT count(*) FROM wa_waiting_portrait WHERE account=$p0 AND peer='+12025550166' AND generation=1 AND photo=$p1 AND id=$p2
+        """,account,Pixel,id)==1;
+
+    static void PortraitLifecycle()
+    {
+        using var db=DesktopSession.Connect(":memory:","",true);
+        try
+        {
+            var sql=new ModuleDb(db);
+            void Change(string code,string operation,int revision=0) =>
+                Run(db,"account",new{code,role="assistant",operation,binding="助理"+code,scope="all",confirm=true,revision});
+            sql.Exec("INSERT INTO ws_account(code) VALUES('A')");
+            long old=AddPortrait(sql,"A",0);
+            Change("A","bind");
+            Change("B","bind");
+            long first=AddPortrait(sql,"A"),second=AddPortrait(sql,"B");
+            Ensure(old<first && first<second,"重新绑定不保留待关联头像或复用编号");
+            Reject(()=>AddPortrait(sql,"A"),"同一助理同一号码重复缓存头像");
+            string id=Run(db,"backup").Text("id");
+            Change("A","revoke",1);
+            Ensure(sql.Id("SELECT count(*) FROM wa_waiting_portrait")==1 && HasPortrait(sql,"B",second),"撤权仅清理本账号的待关联头像");
+            Change("B","delete",1);
+            Ensure(sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0,"删除账号清理待关联头像");
+            Run(db,"restore",new{id,preview=Preview(db,id),confirm=Confirm});
+            Ensure(HasPortrait(sql,"A",first) && HasPortrait(sql,"B",second) &&
+                sql.Id("SELECT seq FROM sqlite_sequence WHERE name='wa_waiting_portrait'")==second,"本机快照还原头像及编号");
+        }
+        finally {Maintenance.Close(db);}
+    }
 
     static void AddDirectory(SqliteConnection db)
     {
@@ -293,6 +329,7 @@ public static class MaintenanceChecks
                 list.Any(x=>x.GetProperty("id").GetString()==id),"仅轮替自动快照");
         }
         finally {Maintenance.Close(db);}
+        PortraitLifecycle();
         for(int version=2;version<DesktopSession.SchemaVersion;version++) OlderBackup(version);
         Disk();
         ResetWorkspace();
@@ -351,13 +388,14 @@ public static class MaintenanceChecks
             string id=Run(db,"backup").GetProperty("id").GetString()!;
             sql.Exec(DesktopSession.Upgrade(version));
             AddSeat(db);
+            long portrait=AddPortrait(sql,"A");
             sql.Exec("""
                 UPDATE ws_customer SET name='新客户';
                 INSERT INTO as_draft_file VALUES(1,'test.pdf',X'0011','token');
                 INSERT INTO crm_batch(id,verb) VALUES(1,'测试');
                 INSERT INTO crm_duplicate(batch,customer,phone,name,sheet,line) VALUES(1,1,'+12025550100','测试','客户',2);
                 """);
-            bool Original()=>Equals(sql.Scalar("SELECT hex(attachment) FROM as_draft_file"),"0011") &&
+            bool Original()=>HasPortrait(sql,"A",portrait) && Equals(sql.Scalar("SELECT hex(attachment) FROM as_draft_file"),"0011") &&
                 sql.Id("SELECT count(*) FROM crm_duplicate")==1 && Equals(sql.Scalar("SELECT name FROM ws_customer"),"新客户");
             var plan=Run(db,"preview",new{id});
             Ensure(plan.GetProperty("version").GetInt32()==version && plan.GetProperty("current").GetInt32()==DesktopSession.SchemaVersion &&
@@ -378,6 +416,7 @@ public static class MaintenanceChecks
                 sql.Id("SELECT count(*) FROM wa_incoming")==0 && sql.Id("SELECT count(*) FROM wa_reaction")==0 &&
                 sql.Id("SELECT count(*) FROM wa_waiting_draft")==0 && sql.Id("SELECT count(*) FROM wa_waiting_delivery")==0 &&
                 sql.Id("SELECT count(*) FROM wa_waiting_media")==0 && sql.Id("SELECT count(*) FROM wa_fill_source")==0 &&
+                sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0 &&
                 Equals(sql.Scalar("SELECT name FROM ws_customer"),"旧客户"),"恢复旧版本后沿用新版结构");
             Restore(fallback);
             Ensure(Original() && SeatRestored(sql),"旧版本恢复可回退");
@@ -416,6 +455,35 @@ public static class MaintenanceChecks
         Run(db,"restore",new{id,preview=Preview(db,id),confirm=Confirm});
         Ensure(sql.Id("SELECT last_seq FROM auto_receipt")==3 && Equals(sql.Scalar("SELECT body FROM ws_recovered_draft"),"待恢复") &&
             Run(db,"upgradeReport").GetProperty("升级记录").GetRawText()==history.GetRawText(),"v4 恢复保留回执、冲突草稿及本机升级记录");
+    }
+
+    private static void Version12Snapshot(string file,string password)
+    {
+        string id;
+        using(var previous=DesktopSession.Connect(file,password,true))
+        {
+            Run(previous,"account",new{code="A",role="assistant",operation="bind",binding="测试助理",scope="all"});
+            var old=new ModuleDb(previous);
+            old.Exec(PreviousSchema(12));
+            AddWaiting(old,"A");
+            id=Run(previous,"backup").Text("id");
+        }
+        using var db=DesktopSession.Connect(file,password,false);
+        var sql=new ModuleDb(db);
+        Ensure(sql.Id("PRAGMA user_version")==DesktopSession.SchemaVersion && sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0 &&
+            Equals(sql.Scalar("SELECT body FROM wa_waiting_draft"),"未发回复"),"v12 升级保留原草稿并创建空头像表");
+        string path=Directory.GetFiles(Path.GetDirectoryName(file)!,Path.GetFileName(file)+".v12-*.db").Single();
+        using(var original=new SqliteConnection(new SqliteConnectionStringBuilder
+            {DataSource=path,Password=password,Pooling=false,Mode=SqliteOpenMode.ReadOnly}.ToString()))
+        {
+            original.Open();
+            var saved=new ModuleDb(original);
+            Ensure(saved.Id("PRAGMA user_version")==12 && saved.Id("SELECT count(*) FROM sqlite_schema WHERE name='wa_waiting_portrait'")==0 &&
+                Equals(saved.Scalar("SELECT phase FROM wa_waiting_delivery"),"sending"),"升级前加密副本保留 v12 结构与发送状态");
+        }
+        AddPortrait(sql,"A");
+        Run(db,"restore",new{id,preview=Preview(db,id),confirm=Confirm});
+        Ensure(WaitingRestored(sql,portable:false) && sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0,"v12 备份恢复待关联资料并清除新版头像");
     }
 
     private static void Disk()
@@ -514,9 +582,10 @@ public static class MaintenanceChecks
             AddIdentity(view,"encrypted-marker-verify");
             AddProgress(view,"encrypted-marker-verify");
             AddWaiting(view,"encrypted-marker-verify");
+            long portrait=AddPortrait(view,"encrypted-marker-verify");
             AddDirectory(source);
             AddSeat(source);
-            static bool Isolated(ModuleDb db)=>db.Id("""
+            bool Isolated(ModuleDb db)=>db.Id("""
                 SELECT (SELECT count(*) FROM maintenance_account WHERE enabled<>0 OR scope<>'none')+
                     (SELECT count(*) FROM auto_feed WHERE paused<>1 OR folder<>'')+
                     (SELECT count(*) FROM auto_batch WHERE folder<>'' OR digest GLOB 'path/*')+(SELECT count(*) FROM auto_file)+
@@ -524,7 +593,7 @@ public static class MaintenanceChecks
                     (SELECT count(*) FROM as_request WHERE status='待接入')+(SELECT count(*) FROM wa_identity)+
                     (SELECT count(*) FROM wa_sync WHERE full_at<>0 OR phone NOT GLOB 'directory:+*')+
                     (SELECT count(*) FROM wa_delivery WHERE phase='sending')
-                """)==0 && SeatRestored(db) && WaitingRestored(db,portable:true);
+                """)==0 && SeatRestored(db) && WaitingRestored(db,portable:true) && HasPortrait(db,"encrypted-marker-verify",portrait);
             var package=Run(source,"export",new{password});
             Ensure(!Isolated(view) && view.Id("SELECT count(*) FROM auto_file")==1 &&
                 view.Id("SELECT count(*) FROM wa_identity")==2 && view.Id("SELECT count(*) FROM wa_sync WHERE full_at=1710000001")==2 &&
@@ -604,6 +673,7 @@ public static class MaintenanceChecks
             Maintenance.Close(source);
             Maintenance.Close(target);
             Version4Snapshot(Path.Combine(folder.FullName,"prior.db"),localKey);
+            Version12Snapshot(Path.Combine(folder.FullName,"waiting.db"),localKey);
         }
         finally {folder.Delete(true);}
     }
@@ -640,12 +710,14 @@ public static class MaintenanceChecks
             Fixtures.GroupChat((op,a)=>Command(op,a),"独立测试","0987654321","A");
             Command("maintenance.account",new{code="A",role="assistant",operation="bind",scope="all",binding="合成设备",confirm=true});
             string local=Path.Combine(folder.FullName,"workspace.db");
+            long portrait;
             using(var db=DesktopSession.Connect(local,password,false))
             {
                 var sql=new ModuleDb(db);
                 AddIdentity(sql,"A");
                 AddProgress(sql,"A");
                 AddWaiting(sql,"A");
+                portrait=AddPortrait(sql,"A");
                 AddSeat(db);
                 sql.Exec("""
                     INSERT INTO as_pending(id,account,phone,external,stamp,outgoing,body,archived)
@@ -686,7 +758,7 @@ public static class MaintenanceChecks
                     SELECT (SELECT count(*) FROM wa_identity)+(SELECT count(*) FROM wa_sync)+
                         (SELECT count(*) FROM wa_incoming)+(SELECT count(*) FROM wa_reaction)+
                         (SELECT count(*) FROM wa_waiting_copy)+(SELECT count(*) FROM wa_waiting_unread)+(SELECT count(*) FROM wa_waiting_draft)+(SELECT count(*) FROM wa_waiting_delivery)+
-                        (SELECT count(*) FROM wa_waiting_media)+(SELECT count(*) FROM wa_fill_source)+
+                        (SELECT count(*) FROM wa_waiting_media)+(SELECT count(*) FROM wa_fill_source)+(SELECT count(*) FROM wa_waiting_portrait)+
                         (SELECT count(*) FROM seat_link)+(SELECT count(*) FROM seat_seen)+(SELECT count(*) FROM seat_delivery)
                     """)==0,
                     "清空后不保留设备归属和同步进度");
@@ -708,7 +780,7 @@ public static class MaintenanceChecks
                 var sql=new ModuleDb(db);
                 Ensure(SeatRestored(sql) && sql.Id("SELECT count(*) FROM wa_reaction JOIN wa_incoming USING(pending)")==1,
                     "清空前副本可恢复历史群资料和在线回应");
-                Ensure(WaitingRestored(sql,portable:false),"恢复待关联草稿、附件与补档设置，挂起未确认发送");
+                Ensure(WaitingRestored(sql,portable:false) && HasPortrait(sql,"A",portrait),"恢复待关联头像、草稿、附件与补档设置，挂起未确认发送");
                 sql.Exec("DELETE FROM as_pending WHERE id IN (1,11,12)");
                 Ensure(sql.Id("SELECT count(*) FROM wa_waiting_media")==0 && sql.Id("SELECT count(*) FROM wa_fill_source")==0,
                     "删除原件时清理待关联附件和补档来源");

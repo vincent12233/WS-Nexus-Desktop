@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 namespace Nexus;
 
 // A monitor binding has its own directory. A group name or a missing observation is never an identity or a departure.
-public static class Groups
+public static partial class Groups
 {
     public const string Schema = """
         CREATE TABLE IF NOT EXISTS ws_group(
@@ -85,7 +85,7 @@ public static class Groups
 
     public static object Run(SqliteConnection db, string action, JsonElement args)
     {
-        using var tx = db.BeginTransaction(deferred: action is "groups.directory" or "groups.list" or "groups.coverage");
+        using var tx = db.BeginTransaction(deferred: action is "groups.directory" or "groups.list" or "groups.portrait" or "groups.coverage");
         var result = InTransaction(db,tx,action,args);
         if (action is "groups.preview" or "groups.trackPreview" or "groups.previewExclusions" or "groups.importPreview") tx.Rollback();
         else tx.Commit();
@@ -109,6 +109,7 @@ public static class Groups
             "groups.coverage" => store.Coverage(),
             "groups.receiveDirectory" => store.ReceiveDirectory(args),
             "groups.list" => store.List(args),
+            "groups.portrait" => store.Portrait(args),
             "groups.save" => store.Save(args),
             "groups.importPreview" or "groups.import" => store.Import(args,action=="groups.import"),
             "groups.roster" or "groups.preview" => store.Receive(args,true),
@@ -170,7 +171,7 @@ public static class Groups
         public int stale {get;set;}
     }
 
-    sealed class Store(ModuleDb sql)
+    sealed partial class Store(ModuleDb sql)
     {
         readonly long generation = Maintenance.Generation(sql,"");
         public long Generation => generation;
@@ -953,16 +954,18 @@ public static class Groups
             switch(tab)
             {
                 case "members":
-                    columns="""
+                    columns=$"""
                         m.id AS id,m.customer,c.name,coalesce(nullif(m.name,''),c.name) AS observedName,
                         g.external_id AS groupKey,g.name AS title,m.phone,m.identity,m.active,m.role,m.kind,m.stamp AS stamp,
-                        coalesce(p.vip,0) AS vip,coalesce(p.hot,0) AS hot,c.archived
+                        coalesce(p.vip,0) AS vip,coalesce(p.hot,0) AS hot,c.archived,c.version,c.avatar,
+                        coalesce(p.channel,'') AS channel,
+                        CASE WHEN p.avatar_data<>'' THEN ({PortraitAllowed}) ELSE 0 END AS hasAvatar
                         """;
                     from="""
                         ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
                         LEFT JOIN crm_profile p ON p.customer=m.customer
                         """;
-                    search="c.name||' '||m.name||' '||m.phone||' '||m.identity";
+                    search="c.name||' '||m.name||' '||m.phone||' '||m.identity||' '||coalesce(p.channel,'')";
                     if (status=="active") filters.Add("m.active=1");
                     if (status=="left") filters.Add("m.active=0");
                     if (status=="earlier")

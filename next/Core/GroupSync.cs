@@ -147,13 +147,14 @@ internal sealed partial class GroupSync
         bool members,events;
         public bool Background {get;private set;}
         public bool ScopeChanged {get;set;}
-        public bool EventsReady=>direct is {Status:"WORKING"} && (ScopeChanged || direct.PacketsReady) ||
+        public bool EventsReady=>lookup?.Response.IsCompleted==true || direct is {Status:"WORKING"} && (ScopeChanged || direct.PacketsReady) ||
             stream!=null && phase=="waiting" && (sessionCheck?.IsCompleted??stream.Reader.TryPeek(out _));
         public bool Committed {get;set;}
         public string Ticket {get;private set;}=Guid.NewGuid().ToString("N");
         public bool Finished=>phase is "done" or "offline";
         public object Progress(string? image=null,bool details=false)=>new {phase,ticket=Ticket,status,phone,image,rounds,lastComplete,changed,
             account="",generation,members,interval,monitorActions,background=Background,started=stamp!="",transport=direct==null?"waha":"device",
+            profiles,defaultChannel,profilePending=ProfilePending,profileChecked,profileSkipped,profileNames,profilePhotos,
             discovered=directory.Count,received,created,pending,skipped,unchanged,checkedGroups,
             events,eventStatus=stream?.Status??deviceEvents,eventInterruptions=stream?.Interruptions??deviceInterruptions,
             partialRosters=rosterIssues.Count-failedRosters,failedRosters,monitoredGroups=watches.Count,issueRevision,
@@ -234,6 +235,10 @@ internal sealed partial class GroupSync
                     if(background && (interval==0 || !args.Flag("confirmBackground")))
                         throw new ArgumentException("请确认解锁后开启定时同步，锁定工作区后仍在后台接收。");
                     events=args.Flag("events");
+                    profiles=args.Flag("profiles");
+                    defaultChannel=args.Text("defaultChannel",120);
+                    if(defaultChannel.Any(char.IsControl) || (profiles || defaultChannel!="") && !members && !events)
+                        throw new ArgumentException("请核对建档渠道并先授权群名册或进群事件。");
                     if(events && (!background || !args.Flag("confirmEvents")))
                         throw new ArgumentException("请单独确认实时监测进退群事件，锁定工作区后仍会接收。");
                     if(direct!=null && (connection=="" || direct.Connection!=connection || direct.Me!=phone))
@@ -248,7 +253,8 @@ internal sealed partial class GroupSync
                             """,generation,phone,source,port,Now);
                         sql.Log("专用号核对身份", (members?"群目录与在群名册":"仅群目录")+
                             (interval==0?" · 单次":$" · 每 {interval} 分钟")+(background?" · 后台接收（含锁定期间）":"")+
-                            (events?" · 实时进退群":""));
+                            (events?" · 实时进退群":"")+(profiles?" · 按成员补查姓名与头像":"")+
+                            (defaultChannel==""?"":" · 空白群渠道使用 "+defaultChannel));
                         tx.Commit();
                     }
                     Background=background;
@@ -279,6 +285,15 @@ internal sealed partial class GroupSync
 
         public object Poll(SqliteConnection db)
         {
+            var result=PollGroups(db);
+            if(!profiles || phase is not ("waiting" or "roster" or "profiles"))return result;
+            PollProfiles(db);
+            if(phase=="profiles" && ProfilePending==0)phase="done";
+            return Progress();
+        }
+
+        object PollGroups(SqliteConnection db)
+        {
             if(direct!=null)return PollDevice(db,direct);
             if(stream?.Error is {} error)throw error;
             if(phase=="reconnecting" && Environment.TickCount64<deadline)return Progress();
@@ -303,6 +318,9 @@ internal sealed partial class GroupSync
 
         void Begin()
         {
+            // An events-only watch has no replacement roster. Preserve in-flight
+            // joins on an ordinary refresh, never across a connection change.
+            if(!profiles || members || !events || phase!="waiting" || NeedsRecovery)ResetProfiles();
             actionGrant="";
             // Reconcile after the participant stream returns, even when the
             // regular directory timer is still many minutes away.
@@ -408,7 +426,7 @@ internal sealed partial class GroupSync
                 lastRecheck=lastComplete;
                 reconnectingCheck=false;
             }
-            phase=interval==0?"done":"waiting";
+            phase=interval!=0?"waiting":ProfilePending>0?"profiles":"done";
             deadline=Environment.TickCount64+interval*60000;
         }
 
@@ -436,6 +454,7 @@ internal sealed partial class GroupSync
             var sql=new ModuleDb(db,tx);
             Validate(sql);
             int applied=0,review=0,createdNow=0,ignored=0,duplicates=0;
+            var joined=new List<(int Id,WahaClient.GroupChange Change)>();
             foreach(var change in changes)
             {
                 var id=directory.ContainsKey(change.Group)?sql.Id("""
@@ -451,6 +470,7 @@ internal sealed partial class GroupSync
                     evidence=(direct==null?"WAHA · group.v2.participants · ":"设备直连 · 群成员变动 · ")+change.Kind
                 }));
                 var totals=JsonSerializer.SerializeToElement(result);
+                if(profiles && change.Kind=="join" && totals.Int("count")>0)joined.Add(((int)id,change));
                 applied+=totals.Int("count");review+=totals.Int("pending");
                 createdNow+=totals.Int("created");duplicates+=totals.Int("duplicates");
             }
@@ -459,6 +479,7 @@ internal sealed partial class GroupSync
             if(saved>0)LogBatch(sql,"进退群事件",saved,applied,review,Now);
             if(direct!=null && direct.Connection!=connection){changes.Clear();return;}
             tx.Commit();
+            foreach(var (id,change) in joined)EnqueueProfile(id,change.Group,change.Member);
             Committed|=saved>0;
             eventCount+=applied;eventPending+=review;eventCreated+=createdNow;
             eventDuplicates+=duplicates;eventSkipped+=changes.Count-duplicates-applied-review;
@@ -501,11 +522,18 @@ internal sealed partial class GroupSync
                 changed=JsonSerializer.SerializeToElement(saved).Int("count");
                 LogBatch(sql,"群目录",offset,changed,0);
             }
+            int channels=0;
+            if(defaultChannel!="")
+            {
+                using var batch=sql.ReuseCommands();
+                foreach(var item in Enabled(sql))channels+=Groups.SetChannel(sql,item.Id,defaultChannel);
+                if(channels>0)sql.Log("设置群建档渠道",defaultChannel+" · "+channels+" 个群组");
+            }
             if(members || direct!=null && events)
                 foreach(var item in Enabled(sql))queue.Enqueue(item);
             if(direct!=null && direct.Connection!=connection)return;
             tx.Commit();
-            Committed|=changed>0;
+            Committed|=changed>0 || channels>0;
         }
 
         IEnumerable<Target> Enabled(ModuleDb sql)=>sql.Rows("""
@@ -541,7 +569,7 @@ internal sealed partial class GroupSync
                 // retain their live subscriptions, including queued events.
                 awaiting.Add(item.Key,item);
                 watches[item.Key]=Guid.NewGuid().ToString("N");
-                direct.WatchGroups(connection,watches.Select(row=>(row.Key,row.Value)),members,events);
+                direct.WatchGroups(connection,watches.Select(row=>(row.Key,row.Value)),members,events,profiles:profiles);
                 deadline=Environment.TickCount64+60000;
             }
         }
@@ -599,6 +627,8 @@ internal sealed partial class GroupSync
             var rows=roster.Rows;
             void Recorded(int count=0,int issues=0,int added=0,bool same=false)
             {
+                // A previous import can have the same roster but no profile data.
+                if(profiles)foreach(var row in rows)EnqueueProfile(item.Id,item.Key,row,single!=null);
                 int ignored=roster.Skipped+(same?0:rows.Length-count-issues);
                 NoteRoster(item,complete?"done":"partial");
                 if(single!=null)
@@ -618,7 +648,17 @@ internal sealed partial class GroupSync
                 SELECT id,source FROM ws_group_event WHERE group_id=$p0 ORDER BY id DESC LIMIT 1
                 """,r=>(id:r.GetInt64(0),source:r.GetString(1)),item.Id).SingleOrDefault();
             var prefix=SourcePrefix+(complete?"Full-":"")+hash+"-";
-            if(previous.source?.StartsWith("名单/"+prefix,StringComparison.Ordinal)==true){Recorded(same:true);return;}
+            if(previous.source?.StartsWith("名单/"+prefix,StringComparison.Ordinal)==true)
+            {
+                if(Groups.ReconcileRoster(sql,item.Id,item.Key,rows)>0)
+                {
+                    if(direct!=null && direct.Connection!=connection)return;
+                    tx.Commit();
+                    Committed=true;
+                }
+                Recorded(same:true);
+                return;
+            }
             var batch=prefix+previous.id;
             var result=Groups.InTransaction(db,tx,"groups.roster",
                 JsonSerializer.SerializeToElement(new {generation,groupId=item.Id,stamp,batch,rows,complete,expected=rows.Length}));
@@ -634,6 +674,7 @@ internal sealed partial class GroupSync
         public void Dispose()
         {
             RevokeActions();
+            CancelProfile();
             cancel.Cancel();
             singleCancel?.Dispose();
             direct?.Dispose();

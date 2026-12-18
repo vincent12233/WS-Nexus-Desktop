@@ -47,6 +47,7 @@ def check(context, home, server):
         dialog.get_by_label("同步频率").select_option("15")
         dialog.get_by_label("我同意在工作区").check()
         dialog.get_by_label("我同意实时监测").check()
+        dialog.get_by_label("查询并补齐成员姓名和头像").uncheck()
         dialog.get_by_label("我已核实").check()
         dialog.get_by_label("我允许读取").check()
         press("开始同步")

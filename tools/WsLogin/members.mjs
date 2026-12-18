@@ -1,23 +1,25 @@
+import {memberIdentity,memberName} from './contact.mjs';
+
 // Decode sender metadata only within the scope selected by the caller.
 const children = node => Array.isArray(node?.content) ? node.content : [];
 const pn = /^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/;
 const lid = /^(\d{1,22})(?::\d+)?@lid$/;
 function member(node) {
     const a = node.attrs ?? {};
-    const number = pn.exec(a.jid) || (lid.test(a.jid) && pn.exec(a.phone_number));
-    const local = lid.exec(a.jid) || (pn.test(a.jid) && lid.exec(a.lid));
-    if (!number && !local) throw new Error('unknown member identity');
-    const name=a.notify || a.name;
-    return {identity: local ? local[1]+'@lid' : number[1]+'@s.whatsapp.net', phone: number ? '+'+number[1] : '',
-        ...(typeof name==='string' && name.trim()?{name:name.trim()}:{}),
-        ...(typeof a.photo==='string' && a.photo.startsWith('data:image/')?{photo:a.photo}:{})};
+    const who=memberIdentity(a.jid,a.phone_number,a.lid);
+    if(!who)throw new Error('invalid member identity');
+    const name=memberName(a);
+    return {...who,
+        ...(name?{name}:{}),
+        ...(typeof a.photo==='string' && a.photo.length<=3*1024*1024 && a.photo.startsWith('data:image/')?{photo:a.photo}:{})};
 }
 
 export function liveGroupSpeech(item,type) {
     const key=item?.key;
-    if(type!=='notify' || !key || key.fromMe!==false || !key.id || key.id.length>160 ||
-        !(pn.test(key.participant) || lid.test(key.participant)))return;
-    const who=member({attrs:{jid:key.participant,phone_number:key.participantAlt,lid:key.participantAlt}});
+    if(type!=='notify' || !key || key.fromMe!==false || !key.id || key.id.length>160)return;
+    const alt=key.participantAlt;
+    const who=lid.test(alt)?memberIdentity(key.participant,undefined,alt):memberIdentity(key.participant,alt);
+    if(!who)return;
     const msg=item.message?.ephemeralMessage?.message??item.message;
     if(!msg || item.messageStubType)return;
     const text=msg.conversation??msg.extendedTextMessage?.text??msg.imageMessage?.caption??msg.videoMessage?.caption??
@@ -49,6 +51,14 @@ export async function readRoster(query, jid, {withRoles=false,exclude}={}) {
         throw new Error('invalid roster');
     const complete = typeof group.attrs.size==='string' && /^(0|[1-9]\d*)$/.test(group.attrs.size) && Number(group.attrs.size)===people.length;
     const rows=exclude?people.filter(p=>!exclude(p)):people;
+    // Large inline avatars must not exceed the desktop pipe's per-packet limit.
+    // Members without an inline image may still be checked individually.
+    let available=4*1024*1024;
+    for(const row of rows)if(row.photo){
+        const bytes=Buffer.byteLength(JSON.stringify(row.photo));
+        if(bytes>available)delete row.photo;
+        else available-=bytes;
+    }
     return {jid,at,people:rows,complete:complete && rows.length===people.length};
 }
 

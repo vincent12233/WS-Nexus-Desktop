@@ -69,6 +69,7 @@ internal sealed partial class DirectClient : IDisposable
     internal bool ArchiveWaiting=>archiveWaiting;
     internal bool ArchiveLimited=>archiveLimited;
     internal bool ContactsPaused=>archiveWaiting || archiveLimited;
+    internal bool ContactsReady=>!ContactsPaused && Connection!="" && verifiedArchive==Connection;
     internal int MediaIssues {get;private set;}
     internal int InvalidRows {get;private set;}
     internal int FilteredRows {get;private set;}

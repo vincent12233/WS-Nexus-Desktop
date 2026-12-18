@@ -72,13 +72,17 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
   const [interval,frequency]=useState(0)
   const [background,delegate]=useState(false)
   const [events,monitorEvents]=useState(false)
+  const [profiles,setProfiles]=useState(true)
+  const [channel,setChannel]=useState('')
   const [allow,confirm]=useState(false)
   const [authorized,permit]=useState(false)
   const job=useRef(null)
   const {phase}=data
   const direct=(data.transport||config?.transport)==='device'
   const me=config?.phone||config?.me||''
-  const syncing=['directory','roster','waiting','reconnecting'].includes(phase)
+  const filing=members||events
+  const defaultChannel=filing?channel.trim():''
+  const syncing=['directory','roster','profiles','waiting','reconnecting'].includes(phase)
   const finished=['offline','failed','done','stopped'].includes(phase)
 
   function cancel(ticket){
@@ -148,7 +152,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
       if(method==='probe'||next.background&&method==='start')announce()
       show(old=>next.phase==='code'&&!next.image?{...next,image:old.image}:next)
       if(['done','offline'].includes(next.phase)){job.current=null;return}
-      const delay=next.background?1200:{code:1000,waiting:3000,pair:3000,ready:3000,roster:180}[next.phase]||100
+      const delay=next.background?1200:{code:1000,waiting:3000,pair:3000,ready:3000,roster:180,profiles:180}[next.phase]||100
       task.timer=setTimeout(()=>step(task,'poll',{ticket:task.ticket,issueRevision:task.issues?.revision}),delay)
     }catch(e){if(job.current===task&&task.version===version)fail(e)}
   }
@@ -163,6 +167,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
   }
   async function reset(){
     warn('');confirm(false);include(false);permit(false);frequency(0);delegate(false);monitorEvents(false)
+    setProfiles(true);setChannel('')
     show({phase:'loading'})
     try {
       const info=await api('info',grant)
@@ -184,6 +189,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
     if(!task?.ticket)return
     show({...data,image:null,phase:method==='code'?'loadingCode':method==='start'?'directory':'checking'})
     step(task,method,{ticket:task.ticket,phone:data.phone,confirm:allow,members,confirmMembers:authorized,interval,
+      ...(method==='start'&&filing?{profiles,defaultChannel}:{}),
       background,confirmBackground:background&&allow,events,confirmEvents:events&&allow})
     confirm(false);permit(false)
   }
@@ -247,24 +253,35 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
       </>}
       {phase==='ready'&&<>
         <p>登录号码　<strong>{data.phone}</strong>　·　{direct?'设备直连':'本机 WAHA'}　·　第 {generation} 代绑定</p>
-        <label class="field">同步范围<select value={members?'members':'headers'} onChange={e=>{include(e.currentTarget.value==='members');confirm(false);permit(false);delegate(false);monitorEvents(false)}}>
-          <option value="headers">仅群目录</option><option value="members">群目录和在群名册</option>
-        </select></label>
-        <label class="field">同步频率<select value={String(interval)} onChange={e=>{frequency(Number(e.currentTarget.value));confirm(false);permit(false);delegate(false);monitorEvents(false)}}>
-          <option value="0">仅本次</option>{[15,30,60].map(v=><option key={v} value={v}>每 {v} 分钟</option>)}
-        </select></label>
+        <div class="form-grid">
+          <label class="field">同步范围<select value={members?'members':'headers'} onChange={e=>{include(e.currentTarget.value==='members');confirm(false);permit(false);delegate(false);monitorEvents(false)}}>
+            <option value="headers">仅群目录</option><option value="members">群目录和在群名册</option>
+          </select></label>
+          <label class="field">同步频率<select value={String(interval)} onChange={e=>{frequency(Number(e.currentTarget.value));confirm(false);permit(false);delegate(false);monitorEvents(false)}}>
+            <option value="0">仅本次</option>{[15,30,60].map(v=><option key={v} value={v}>每 {v} 分钟</option>)}
+          </select></label>
+        </div>
         <p class="mt-hint">按完整群编号更新目录，含新增群组。已暂停群不会更新。不读取群聊正文，不会因缺人判定退群。{background?'完全退出应用、手动停止或撤权后，后台同步停止。':'关闭弹窗、离开页面或锁定工作区即停止。'}</p>
         {interval>0&&<label><input type="checkbox" checked={background} onChange={e=>{delegate(e.currentTarget.checked);monitorEvents(false);confirm(false);permit(false)}}/> 我同意在工作区锁定或离开页面后继续后台同步</label>}
         {data.monitorActions&&<small class="mt-hint">{background?'同步完成后可在「批量操作」逐批确认。':'当前未开启后台同步，无法使用批量开关群和群发。'}</small>}
         {members&&background&&<p class="mt-hint">开启后可在群目录中单独补核本群名册。重新连接后会再次核对目录和已授权名册。</p>}
         {background&&<>
-          <label><input type="checkbox" checked={events} onChange={e=>{monitorEvents(e.currentTarget.checked);confirm(false)}}/> 我同意实时监测进退群，按可靠号码匹配或新建客户，更新在群关系</label>
+          <label><input type="checkbox" checked={events} onChange={e=>{monitorEvents(e.currentTarget.checked);confirm(false);permit(false)}}/> 我同意实时监测进退群，按可靠号码匹配或新建客户，更新在群关系</label>
           <small class="mt-hint">只处理专用号当前目录内已启用群的进退群事件。缺号和冲突交由人工核对。中断期间可能漏报，恢复后不补推退群。{!direct&&'WAHA 要求在本机连接地址中传递密钥，服务端日志可能记录密钥。'}</small>
         </>}
-        <label><input type="checkbox" checked={allow} onChange={e=>confirm(e.currentTarget.checked)}/> 我已核实这是专用号「{monitor.name}」，同意按所选频率读取群目录</label>
+        {filing&&<section class="grp-check-summary grp-filing" aria-label="客户建档设置">
+          <label class="field">默认建档渠道（选填）
+            <input maxLength={120} value={channel} placeholder="例如线上公开课"
+              onInput={e=>{setChannel(e.currentTarget.value);confirm(false);permit(false)}}/>
+          </label>
+          <small class="mt-hint">本次监测中渠道为空的群将保存此设置。已有的群渠道和客户手动修改的渠道会保留。</small>
+          <label><input type="checkbox" checked={profiles} onChange={e=>{setProfiles(e.currentTarget.checked);confirm(false);permit(false)}}/> 查询并补齐成员姓名和头像</label>
+          <small class="mt-hint">{profiles?
+            <>通过{direct?'专用号设备':'本机 WAHA'}逐一查询已核实号码的在群成员，只补空白资料。{direct&&'也可从授权群后续消息头获取公开昵称，不读取正文。'}受隐私设置限制时，姓名或头像可能不可见。</>:
+            '仅使用名册或进群记录附带的姓名和内嵌头像，不额外查询。'}</small>
+        </section>}
+        <label><input type="checkbox" checked={allow} onChange={e=>confirm(e.currentTarget.checked)}/> 我已核实这是专用号「{monitor.name}」，同意按所选频率读取群目录{filing&&profiles&&'，并查询成员姓名和头像'}{defaultChannel&&'，未填渠道的群使用「'+defaultChannel+'」'}</label>
         {members&&<label><input type="checkbox" checked={authorized} onChange={e=>permit(e.currentTarget.checked)}/> 我允许读取授权群及新增群的成员标识、号码和角色，按可靠号码匹配或新建客户，缺号与冲突交由人工核对</label>}
-        {(members||events)&&<small class="mt-hint">授权名册或进群记录附带的姓名、内嵌头像会补齐客户资料，保留已有姓名和头像。</small>}
-        <div class="form-actions"><button class="btn primary" disabled={!allow||members&&!authorized} onClick={()=>proceed('start')}>开始同步</button></div>
       </>}
       {phase==='checking'&&<p role="status">正在核对身份…</p>}
       {phase==='loadingCode'&&<p role="status">正在获取配对码…</p>}
@@ -272,13 +289,19 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
       {problem&&<p role="alert" class="mt-error">{problem}</p>}
       {(syncing||finished&&data.started)&&<>
         {syncing&&data.background&&<p>后台同步中 · 每 {data.interval} 分钟 · {data.members?'群目录和在群名册':'群目录'}{data.events&&<> · <span>实时进退群</span></>}<br/>离开页面或锁定工作区后继续，完全退出应用、手动停止或撤权后停止。</p>}
-        <strong role="status">{{directory:'正在读取群目录…',roster:data.recheck?.state==='running'?'正在补核单群名册…':'正在同步在群名册…',reconnecting:direct&&!data.waitSeconds?'设备连接中断，正在重新核对专用号…':'暂时无法核对专用号，约 '+data.waitSeconds+' 秒后重试',waiting:'等待下一轮 · 约 '+Math.ceil(data.waitSeconds/60)+' 分钟',done:'本轮同步完成',stopped:'已停止',failed:'本轮未完成'}[phase]}</strong>
+        <strong role="status">{{directory:'正在读取群目录…',roster:data.recheck?.state==='running'?'正在补核单群名册…':'正在同步在群名册…',profiles:'名册已保存，正在补齐客户资料…',reconnecting:direct&&!data.waitSeconds?'设备连接中断，正在重新核对专用号…':'暂时无法核对专用号，约 '+data.waitSeconds+' 秒后重试',waiting:'等待下一轮 · 约 '+Math.ceil(data.waitSeconds/60)+' 分钟',done:'本轮同步完成',stopped:'已停止',failed:'本轮未完成'}[phase]}</strong>
         {data.reconnectingCheck&&!finished&&<p role="status">重连后正在复核{data.members?'群目录和已授权名册':'群目录'}。</p>}
         {data.lastRecheck&&<p class="mt-hint">重连后已复核 {data.reconnectChecks} 轮 · <span>{data.lastRecheck}</span></p>}
         {data.recheck&&(!finished||data.recheck.state!=='running')&&<p class="grp-check-summary">单群补核 · {data.recheck.externalId}<br/>{recheckResult(data.recheck)}</p>}
         <div class="mt-compare">{[['发现群','discovered'],['变更群','changed'],['名册行','received'],['新建客户','created'],['待核对','pending']].map(([label,key])=>
           <div key={key}>{label}<strong>{data[key]??0}</strong></div>)}</div>
         <p class="mt-hint">本轮核对 {data.checkedGroups??0} 份名册，{data.unchanged??0} 份无变化，跳过 {data.skipped??0} 项。仅统计本机服务返回的内容，已保存的批次会保留。</p>
+        {(data.members||data.events)&&<section class="grp-check-summary grp-filing" aria-label="客户资料更新">
+          <strong>建档渠道 · {data.defaultChannel?'未设置渠道的群使用「'+data.defaultChannel+'」':'沿用各群设置'}</strong>
+          {data.profiles?<p>资料查询 · 已核对 {data.profileChecked??0} 位{!finished&&' · 待查询 '+(data.profilePending??0)+' 位'}
+            <br/>补齐姓名 {data.profileNames??0} 位 · 补齐头像 {data.profilePhotos??0} 位 · 跳过 {data.profileSkipped??0} 位</p>:
+            <small class="mt-hint">仅补齐名册或进群记录附带的姓名和头像。</small>}
+        </section>}
         {(data.partialRosters>0||data.failedRosters>0)&&<RosterIssues key={data.issueRevision} data={data} direct={direct}
           open={(finished||data.background)&&((groupId)=>{leave();go('groups',{groupId,tab:'members'})})}/>}
         {data.events&&<div class="mt-stack">
@@ -291,6 +314,7 @@ export function GroupSync({monitor,generation,close,refresh,notify,go}) {
       </>}
       <div class="form-actions">
         {!finished&&!['setup','loading','forget'].includes(phase)&&<button class="btn" onClick={()=>{stop();show({...data,image:null,phase:'stopped'})}}>停止同步</button>}
+        {phase==='ready'&&<button class="btn primary" disabled={!allow||members&&!authorized} onClick={()=>proceed('start')}>开始同步</button>}
         {syncing&&data.background&&<button class="btn primary" onClick={()=>leave()}>离开并继续同步</button>}
         {finished&&config&&<button class="btn" onClick={reset}>重新核对</button>}
         {finished&&<button class="btn" onClick={()=>leave()}>返回群目录</button>}

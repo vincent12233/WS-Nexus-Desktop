@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { call, trial } from './api.js'
-import { Users, Search, Settings, FileUp, PanelLeft, RotateCcw, Bell, CircleAlert, Eye, EyeSlash, Review, Plus } from './icons.js'
+import { User, Users, Search, Settings, FileUp, PanelLeft, RotateCcw, Bell, CircleAlert, Eye, EyeSlash, Review, Plus } from './icons.js'
 import { Page, Tabs, Modal, Pager, Empty, collectPages, exportCsv, exportWorkbook } from './modules.jsx'
+import { Avatar } from './overview.jsx'
+import { avatarUrl } from './data.js'
+import { portraitThumbnail } from './device-portraits.jsx'
 import { fileData, parseText } from './customers.jsx'
 import { LegacyRosters } from './legacy-rosters.jsx'
 import { CatalogBridge } from './catalog-bridge.jsx'
@@ -37,6 +40,7 @@ const en={
   登记回执:'Record receipt',已读:'Read',未知:'Unknown',已送达:'Delivered',明确未读:'Unread',已确认:'Confirmed',
   '群名、标识或渠道':'Group, ID or channel',查找当前列表:'Search list',全选本页:'Select page',重试:'Retry',确认:'Confirm',
   '成员 / 号码':'Member / phone',角色:'Role',状态:'Status',最近记录:'Last update',操作:'Actions','时间 / 事件':'Time / event',
+  未获取姓名:'Name unavailable',未获取头像:'Photo unavailable',群昵称:'Group nickname',
   '成员 / 来源号码':'Member / source','追踪名称 / 消息编号':'Tracking / message',登记时间:'Logged',目标人数:'Targets',
   确认已读:'Confirmed read',号码:'Phone',回执:'Receipt',回执时间:'Received','时间 / 来源':'Time / source',
   发言内容:'Message',原因:'Reason',排除时间:'Excluded',动作:'Change',备注:'Notes',处理时间:'Time',
@@ -424,7 +428,7 @@ function Editor({type,record:r={},group,generation,targets,close,saved,t}) {
 
 const titlesForExport={
   directory:{name:'群名称',externalId:'群标识',alias:'本地别名',channel:'渠道',observed:'目录观察时间',members:'在群人数',hot:'热聊',converted:'有已核实入金',pending:'待核对',notices:'待确认提醒'},
-  members:{groupKey:'群标识',title:'群名称',observedName:'成员',phone:'号码',identity:'来源标识',role:'角色',active:'在群状态',stamp:'观察时间'},
+  members:{groupKey:'群标识',title:'群名称',name:'客户姓名',observedName:'成员',phone:'号码',channel:'建档渠道',hasAvatar:'已存头像',identity:'来源标识',role:'角色',active:'在群状态',stamp:'观察时间'},
   events:{groupKey:'群标识',title:'群名称',stamp:'发生时间',source:'来源',kind:'事件',name:'姓名',phone:'原始号码',identity:'来源标识',resolved:'核实号码',status:'状态',reason:'原因',evidence:'依据',other:'其他群',notice:'提醒'},
   tracks:{groupKey:'群标识',title:'群名称',stamp:'时间',label:'追踪名称',message:'消息编号',targets:'目标人数',confirmed:'确认已读',active:'追踪状态'},
   targets:{groupKey:'群标识',title:'群名称',message:'消息编号',label:'追踪名称',sent:'消息时间',customer:'客户编号',name:'成员',phone:'目标号码',state:'回执',stamp:'回执时间'},
@@ -439,8 +443,36 @@ async function collect(tab,args){
 async function exportAll(tab,args){
   const records=await collect(tab,args)
   const cols=titlesForExport[tab==='identity'?'events':tab]
-  const display={kind:kinds,role:roles,state:states,status:statuses,notice:['无','待确认','已确认'],active:tab==='tracks'?['已停','追踪中']:['已退','在群']}
+  const display={kind:kinds,role:roles,state:states,status:statuses,hasAvatar:['否','是'],notice:['无','待确认','已确认'],active:tab==='tracks'?['已停','追踪中']:['已退','在群']}
   exportCsv(labels[tab]||'群摘要',Object.values(cols),records.map(row=>Object.keys(cols).map(k=>display[k]?.[row[k]]??row[k])))
+}
+
+// Only the local, versioned portrait for a visible row is needed. The monitor
+// owns all contact queries, and roster exports never contain image bytes.
+function MemberAvatar({row,generation,groupId,name,missing}){
+  const host=useRef()
+  const [src,setSrc]=useState('')
+  const {id,customer,version}=row
+  useEffect(()=>{
+    if(!row.hasAvatar||row.archived)return
+    let live=true
+    const observer=new IntersectionObserver(async entries=>{
+      if(!entries.some(entry=>entry.isIntersecting))return
+      observer.disconnect()
+      try{
+        const {photo}=await api('portrait',{generation,groupId,id,customer,version})
+        if(!live||!/^data:image\/(png|jpeg|webp);base64,/.test(photo))return
+        const thumbnail=await portraitThumbnail(photo)
+        if(live)setSrc(thumbnail)
+      }catch{ /* Keep the initials when a profile changes or an image cannot be decoded. */ }
+    })
+    observer.observe(host.current)
+    return ()=>{live=false;observer.disconnect()}
+  },[])
+  const avatar=src||avatarUrl(row.avatar)
+  return <span ref={host} class="grp-portrait" title={avatar?undefined:missing}>
+    {name||avatar?<Avatar contact={{name,avatar}}/>:<User/>}
+  </span>
 }
 
 const checks={
@@ -591,11 +623,14 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   },[active,criteria,revision,generation,target])
   useEffect(()=>{
     if(!active || generation==null || !groupId&&!exclusions)return
-    setChecked([]);setData(null)
+    setChecked([])
+    // Keep the same visible rows during a background profile refresh. The
+    // view/group/generation guard above hides them immediately on navigation.
+    if(tab!=='members')setData(null)
     let current=true
     const timer=setTimeout(()=>api('list',{...view,groupId,generation}).then(result=>{
       if(current){setData({result,view,groupId,generation});setError('')}
-    }).catch(e=>{if(current)setError(e.message)}),view.query?150:0)
+    }).catch(e=>{if(current){setData(null);setError(e.message)}}),view.query?150:0)
     return ()=>{current=false;clearTimeout(timer)}
   },[active,view,groupId,revision,generation])
 
@@ -642,17 +677,28 @@ export function Groups({active=true,notify,refresh,revision,go,target,demo,conne
   const checkable=tab==='members'||events
   const shown=events?'events':tab
   const heads={
-    members:['成员 / 号码','角色','状态','最近记录','操作'],events:['时间 / 事件','成员 / 来源号码','处理状态','操作'],
+    members:['成员 / 号码','建档渠道','角色','状态','最近记录','操作'],events:['时间 / 事件','成员 / 来源号码','处理状态','操作'],
     tracks:['追踪名称 / 消息编号','登记时间','目标人数','确认已读','操作'],targets:['成员','号码','回执','回执时间','操作'],
     speech:['成员 / 号码','时间 / 来源','发言内容'],exclusions:['排除号码','原因','排除时间','操作'],log:['号码','动作','备注','处理时间']
   }[shown]
   function cells(r){
-    const who=<td>{customer(r)}{r.observedName&&r.observedName!==r.name&&<small>群昵称 · {r.observedName}</small>}<small>{r.phone||r.identity||r.resolved||t('号码待核实')}</small></td>
+    const who=<td>{customer(r)}<small>{r.phone||r.identity||r.resolved||t('号码待核实')}</small></td>
     const history=()=>navigate('events',{customerId:r.customer})
-    if(tab==='members') return <>{who}<td>{t(roles[r.role])}{r.vip?' · VIP':''}<small>{r.identity}</small></td>
+    if(tab==='members'){
+      const name=r.name===r.phone?'':r.name
+      return <><td><div class="grp-member">
+        <MemberAvatar key={[generation,groupId,r.customer,r.version,r.hasAvatar].join('/')} row={r} {...{generation,groupId,name}} missing={t('未获取头像')}/>
+        <span>{customer(r)}
+          {r.observedName&&r.observedName!==r.name&&r.observedName!==r.phone&&<small>{t('群昵称')} · {r.observedName}</small>}
+          <small>{name?r.phone:t('未获取姓名')}</small>
+        </span>
+      </div></td>
+      <td class="grp-channel">{r.channel||<small>{t('未填渠道')}</small>}</td>
+      <td>{t(roles[r.role])}{r.vip?' · VIP':''}<small>{r.identity}</small></td>
       <td>{t(r.active?'在群':'已退群')}</td><td>{t(kinds[r.kind])}<small>{r.stamp}</small></td>
       <td><div>{button('动态',history)}{enabled&&button(r.active?'退群':'进群',()=>edit('event',{...r,kind:r.active?'leave':'join'}))}
         {!!r.active&&enabled&&button('登记发言',()=>edit('speech',r))}</div></td></>
+    }
     if(events)return <><td>{t(kinds[r.kind])}<small>{r.stamp}</small></td>{who}
       <td><span class={'status'+(r.status==='pending'?' attention':'')}>{t(statuses[r.status])}</span>
         <small>{r.reason || t(r.notice===1?'提醒待确认':r.notice===2?'提醒已确认':'')}{r.other&&' · '+t('其他群')+' '+r.other}</small>

@@ -214,6 +214,7 @@ def check_ui(context, home, server):
         dialog.get_by_label("我同意在工作区").check()
         expect(option).not_to_be_checked()
         option.check()
+        dialog.get_by_label("查询并补齐成员姓名和头像").uncheck()
         expect(dialog).to_contain_text("服务端日志可能记录密钥")
         dialog.get_by_label("我已核实").check()
         click("开始同步")

@@ -33,7 +33,15 @@ import './web-workbench.css'
 
 const fields = {job:[Briefcase,'职业'],city:[MapPin,'所在城市'],years:[TrendUp,'投资年限']}
 
-const portraitOf=({id:customerId,threadId,account,version})=>call('workspace.portrait',{threadId,customerId,account,version})
+async function portraitOf({id:customerId,threadId,account,version,unlinked,phone,portraitId}) {
+  const {photo}=unlinked
+    ? await call('workspace.waitingPortrait',{account,phone,portraitId})
+    : await call('workspace.portrait',{threadId,customerId,account,version})
+  return /^data:image\/(png|jpeg|webp|gif);base64,/.test(photo)?photo:''
+}
+
+const portraitKey=c=>c.unlinked?[c.account,c.phone,c.portraitId].join('/'):[c.account,c.threadId,c.id,c.version].join('/')
+const waitingInitials=phone=><span class="avatar initials" aria-hidden="true">{phone.slice(-2)}</span>
 
 // Cache only a small thumbnail for the lifetime of this exact row and profile version.
 function RowPortrait({contact}) {
@@ -45,7 +53,7 @@ function RowPortrait({contact}) {
       if(!entries.some(e=>e.isIntersecting))return
       watcher.disconnect()
       try{
-        const {photo}=await portraitOf(contact)
+        const photo=await portraitOf(contact)
         if(!live||!photo)return
         const thumb=await portraitThumbnail(photo)
         if(live)setUrl(thumb)
@@ -54,16 +62,16 @@ function RowPortrait({contact}) {
     watcher.observe(host.current)
     return ()=>{live=false;watcher.disconnect()}
   },[])
-  return <div class="chat-thumbnail" ref={host}><Avatar contact={{...contact,avatar:url}}/></div>
+  return <div class="chat-thumbnail" ref={host}>{contact.unlinked&&!url?waitingInitials(contact.phone):<Avatar contact={{...contact,avatar:url}}/>}</div>
 }
 
 function ChatAvatar({contact,extra={},notify,label,thumbnail=false}) {
   const [portrait,setPortrait]=useState(null)
-  const visible=extra.photo?{...contact,avatar:extra.photo}:contact
+  const visible=contact.hasPhoto&&extra.photo?{...contact,avatar:extra.photo}:contact
   if(!visible.avatar&&!contact.hasPhoto)return <Avatar contact={visible}/>
   async function show(){
     try{
-      const {photo}=await portraitOf(contact)
+      const photo=await portraitOf(contact)
       const src=photo||contact.avatar
       if(!src)throw Error('头像已移除，请刷新会话。')
       setPortrait({src,version:contact.version,id:photo?contact.id:null})
@@ -71,10 +79,10 @@ function ChatAvatar({contact,extra={},notify,label,thumbnail=false}) {
   }
   return <>
     <button class="chat-portrait" aria-label={label} onClick={show}>
-      {thumbnail&&contact.hasPhoto?<RowPortrait contact={contact}/>:<Avatar contact={visible}/>}
+      {contact.hasPhoto&&(thumbnail||!extra.photo)?<RowPortrait key={portraitKey(contact)} contact={contact}/>:<Avatar contact={visible}/>}
     </button>
     {portrait&&portrait.version===contact.version&&<Photo title={contact.name+' · 助理 '+contact.account}
-      src={portrait.src} id={portrait.id} onReload={show} close={()=>setPortrait(null)}/>}
+      src={portrait.src} id={portrait.id} alt={contact.unlinked?'待关联会话头像':'客户头像'} onReload={show} close={()=>setPortrait(null)}/>}
   </>
 }
 
@@ -702,7 +710,7 @@ function People({firstPage,pendingReplies,login,expandScope,connections,demo,tar
         aria-keyshortcuts={c.unlinked?null:'Shift+F10'} onContextMenu={e=>actions(e,c)}
         onKeyDown={e=>{if(!e.isComposing&&(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'))actions(e,c)}}
         onClick={()=>c.unlinked?openWaiting(c):openChat(c.threadId)}>
-        {c.unlinked?<span class="avatar initials" aria-hidden="true">{c.phone.slice(-2)}</span>:c.hasPhoto?<RowPortrait key={c.account+'/'+c.threadId+'/'+c.id+'/'+c.version} contact={c}/>:<Avatar contact={c}/>}
+        {(c.unlinked?c.portraitId>0:c.hasPhoto)?<RowPortrait key={portraitKey(c)} contact={c}/>:c.unlinked?waitingInitials(c.phone):<Avatar contact={c}/>}
         <span>
           <span class="chat-row-title">
             {c.pinned&&<span class="chat-pin" role="img" aria-label="已置顶"><Pin/></span>}
@@ -2019,6 +2027,8 @@ function WaitingThread({item:{account,phone,lastPendingId,directoryGeneration},r
   return <section class="chat-center">
     <header class="chat-bar">
       <button class="icon mobile-list" aria-label="会话列表" onClick={()=>setDrawer('list')}><List/></button>
+      {!linked&&!page?.deleted&&page?.portraitId>0&&<ChatAvatar key={page.portraitId} label="查看待关联会话头像" notify={notify}
+        contact={{account,phone,name:phone,unlinked:true,portraitId:page.portraitId,hasPhoto:true}}/>}
       <h2>{phone}</h2><Badge class="sender" data-account={account}>助理 {account}</Badge>
       <small>{linked?'已关联':'待关联'}</small>
       {!linked&&<button class="icon chat-find" aria-label="查找当前会话" aria-keyshortcuts="Control+F Meta+F" aria-expanded={search}

@@ -129,7 +129,7 @@ function PortraitRow({contact,identity,store,notify,children}) {
 }
 
 export function useDevicePortraits(account,rows,notify) {
-  const device=!trial&&account&&rows&&rows.find(r=>r.role==='assistant'&&r.account===account&&r.background&&r.media&&!r.knownOnly&&!r.archiveWaiting&&!r.archiveLimited&&
+  const device=!trial&&account&&rows&&rows.find(r=>r.role==='assistant'&&r.account===account&&r.background&&r.media&&!r.portraits&&!r.knownOnly&&!r.archiveWaiting&&!r.archiveLimited&&
     (r.transport==='device'&&r.phase==='online'||r.transport==='waha'&&['syncing','waiting'].includes(r.phase)))
   const scope=device&&[account,device.ticket,device.approval,device.phone,device.peer].join('/')
   const [approval,approve]=useState('')

@@ -88,8 +88,9 @@ function Get-UpgradeInstallation($Paths) {
     $stamp = Join-Path $folder 'installed.json'
     Assert-UpgradePath $stamp
     $record = [IO.File]::ReadAllText($stamp) | ConvertFrom-Json
-    if ($record.Schema -ne 12 -or $record.Version -notin '0.2.29.0','0.2.30.0' -or $record.Digest -cnotmatch '\A[0-9A-F]{64}\z') {
-        throw '仅支持已验证的 0.2.29 或 0.2.30 安装，资料库格式须为 v12。'
+    if (!(($record.Version -eq '0.2.29.0' -and $record.Schema -eq 12) -or
+          ($record.Version -eq '0.2.30.0' -and $record.Schema -eq 13)) -or $record.Digest -cnotmatch '\A[0-9A-F]{64}\z') {
+        throw '仅支持已验证的 0.2.29（v12）或 0.2.30（v13）安装。'
     }
     Assert-UpgradeHash (Join-Path $folder 'Nexus.files.sha256') $record.Digest
     $version = Get-UpgradeVersion $target

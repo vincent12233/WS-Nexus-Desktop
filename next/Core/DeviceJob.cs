@@ -69,7 +69,7 @@ internal sealed partial class DeviceImport
             directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
             archiveWaiting=direct?.ArchiveWaiting??false,archiveLimited=direct?.ArchiveLimited??false,
-            background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
+            portraits,portraitsSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(resumeAt-Environment.TickCount64+999)/1000):0
         };
 
@@ -213,6 +213,8 @@ internal sealed partial class DeviceImport
             if(args.Flag("media") && !access.Media)throw Changed();
             if(direct!=null && args.Flag("media")!=receiveMedia)throw Changed();
             receiveMedia=args.Flag("media");
+            portraits=args.Flag("portraits");
+            if(portraits && (!background || !receiveMedia || access.IsSeat))throw Changed();
             startedAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             using(var tx=db.BeginTransaction())
             {
@@ -229,7 +231,7 @@ internal sealed partial class DeviceImport
                         "助理 "+Account+(contact!=null?" · 指定一位联系人":followCustomers?" · 跟随客户中心":known!=null?" · 仅本机已有私聊":" · 全部可用私聊"))+
                     (background?" · 锁定后继续后台接收":interval==0?" · 单次":$" · 每 {minutes} 分钟")+
                     (includeArchived?" · 含已归档私聊":"")+(receiveMedia?" · 允许媒体":"")+(send?" · 允许逐条确认发送":"")+
-                    (suggestFill?" · 对照客户中心生成补档建议":"")+(FillWhenLinked?" · 关联后自动补空":"")+
+                    (portraits?" · 自动采集会话头像":"")+(suggestFill?" · 对照客户中心生成补档建议":"")+(FillWhenLinked?" · 关联后自动补空":"")+
                     (live?" · WAHA 实时通知":"")+(sendFiles?" · 允许发送群附件":""));
                 tx.Commit();
             }
@@ -626,6 +628,7 @@ internal sealed partial class DeviceImport
                         foreach(var row in granted)
                         {
                             directoryPhones.Add(row.Phone);
+                            QueuePortrait(row.Phone);
                             visited.Add(row.Phone);
                         }
                     }
@@ -767,6 +770,7 @@ internal sealed partial class DeviceImport
                 count[result]++;
                 if(message.Id==edge && result==0)boundary=message.At;
             }
+            if(saved.Count>0)QueuePortrait(chat.Phone);
             if(suggestFill && count[2]>0)Assistant.SuggestReceived(sql,Account,chat.Phone,beforeMessages);
             if(keepLast>0 && count[2]>0)
                 sql.Exec("UPDATE ws_thread SET last_message=$p0 WHERE id=(SELECT thread FROM ws_message WHERE id=$p0) AND last_message<>$p0",keepLast);
@@ -900,6 +904,7 @@ internal sealed partial class DeviceImport
         public void Dispose()
         {
             StopBook();
+            CancelPortrait();
             cancelSend.Cancel();
             cancelSend.Dispose();
             cancel.Cancel();

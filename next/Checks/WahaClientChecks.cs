@@ -73,8 +73,78 @@ public static class WahaClientChecks
         throw new Exception("WAHA 未阻止异常输入："+expected);
     }
 
+    static async Task GroupProfiles()
+    {
+        const string Image="data:image/png;base64,"+Pixel;
+        const string Query="?contactId=12025550102%40c.us&session="+Session;
+        const string Card="/api/contacts"+Query,Portrait="/api/contacts/profile-picture"+Query;
+        var row=WahaClient.MemberInfo(JsonSerializer.SerializeToElement(new {
+            name="+1 (202) 555-0102",pushname="bad\nlabel",notify="测试昵称",photo="https://example.invalid/",
+            profilePictureUrl=Image
+        }),ChatId,Peer,"member");
+        Check(row.name=="测试昵称" && row.photo==Image,"成员姓名与内嵌头像别名，跳过号码及非法姓名");
+        Check(WahaClient.GroupLabel(Peer,Peer,"12025550102","321@lid",SelfId,ChatId,"123@g.us",new string('x',121))=="",
+            "不使用标识和号码作为姓名");
+
+        object card=new {id=Alias,pushName="联系人昵称"};
+        Func<HttpResponseMessage> portrait=()=>Json(new {profilePictureURL=Image});
+        var handler=new Fake();
+        using var client=new WahaClient(3210,Session,Secret,handler);
+        handler.Reply=(request,_)=>Task.FromResult(request.RequestUri!.PathAndQuery switch {
+            Probe=>Json(handler.SessionData),Card=>Json(card),Portrait=>portrait(),
+            _=>throw new Exception("unexpected group profile route")
+        });
+        foreach(var peer in new[]{Me,ChatId,"1234@lid","+01234567","12345678","+12345678?foo"})
+            await Reject(()=>client.VerifiedProfile(Me,peer,true,default),"格式");
+        Check(handler.Paths.Count==0,"无效号码、本人或不明确标识不能查询");
+        Check(await client.VerifiedProfile(Me,Peer,true,default)==("联系人昵称",Image) &&
+            handler.Paths.SequenceEqual([Probe,Card,Portrait,Probe]),"仅查询一个指定联系人，前后核对身份");
+        handler.Paths.Clear();
+        card=new {id="321@lid",phoneNumber=ChatId,verifiedName="合成企业名",photo=Image};
+        Check(await client.VerifiedProfile(Me,Peer,false,default)==("合成企业名","") &&
+            handler.Paths.SequenceEqual([Probe,Card,Probe]),"只查姓名不返回头像");
+        handler.Paths.Clear();
+        Check(await client.VerifiedProfile(Me,Peer,true,default)==("合成企业名",Image) &&
+            handler.Paths.SequenceEqual([Probe,Card,Probe]),"已提供头像不再重复请求");
+        foreach(var bad in new object[]{new {id=OtherId},new {id="321@lid"},new {id=ChatId,pn=OtherId},
+            new {id=ChatId,isBlocked=true},new {id=ChatId,isMe=true},new {id=ChatId,isGroup=true}})
+        {
+            handler.Paths.Clear();
+            card=bad;
+            await Reject(()=>client.VerifiedProfile(Me,Peer,true,default),"格式");
+            Check(handler.Paths.SequenceEqual([Probe,Card]),"不匹配或不可靠的联系人不查头像");
+        }
+        card=new {id=ChatId,notify="联系人名",photo="https://example.invalid/"};
+        foreach(var missing in new Func<HttpResponseMessage>[] {
+            ()=>Json(new {profilePictureURL="https://example.invalid/"}),
+            ()=>Json(new {profilePictureURL="data:image/svg+xml;base64,"+Pixel}),
+            ()=>Json(new {profilePictureURL="data:image/png;base64,invalid"}),
+            ()=>Json(new {id=OtherId,photo=Image}),
+            ()=>Json(new {contactId=OtherId,profilePictureURL=Image}),
+            ()=>Json(new {phoneNumber=OtherId,profilePictureURL=Image}),
+            ()=>new(HttpStatusCode.NotFound),
+            ()=>new(HttpStatusCode.Redirect){Headers={Location=new Uri("https://example.invalid/")}}
+        })
+        {
+            handler.Paths.Clear();
+            portrait=missing;
+            Check(await client.VerifiedProfile(Me,Peer,true,default)==("联系人名","") &&
+                handler.Paths.SequenceEqual([Probe,Card,Portrait,Probe]),"头像缺失或格式不支持仍保留姓名，拒绝外链");
+        }
+        portrait=()=>new(HttpStatusCode.OK) {
+            Content=new ByteArrayContent(Convert.FromBase64String(Pixel)){Headers={ContentType=new("image/png")}}
+        };
+        Check((await client.VerifiedProfile(Me,Peer,true,default)).Photo==Image,"支持本机返回的图片字节");
+        portrait=()=>new(HttpStatusCode.TooManyRequests);
+        await Reject(()=>client.VerifiedProfile(Me,Peer,true,default),"频繁");
+        portrait=()=>{handler.SessionData=Working(OtherId);return Json(new {photo=Image});};
+        await Reject(()=>client.VerifiedProfile(Me,Peer,true,default),"身份");
+        Check(handler.Safe,"群成员查询限定本机授权会话");
+    }
+
     public static async Task Run()
     {
+        await GroupProfiles();
         var handler=new Fake();
         using var client=new WahaClient(3210,Session,Secret,handler);
         foreach(var sample in new[]{"","..",".","session/name","..%2fsecret","x?other","desk\n","a b",new string('x',65)})

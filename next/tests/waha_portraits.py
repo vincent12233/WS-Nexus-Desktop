@@ -22,17 +22,22 @@ class Portraits(Handler):
         peer, = query["contactId"]
         assert query == {"session": ["default"], "contactId": [peer]}
         assert self.headers["X-Api-Key"] == "test"
+        content_type = "application/json"
         if url.path == "/api/contacts":
             mock.lookups.append(peer)
             if mock.busy:
                 self.send_response(429)
                 self.end_headers()
                 return
-            result = {"id": peer}
+            data = json.dumps({"id": peer}).encode()
         else:
-            result = {"profilePictureURL": mock.avatar}
-        data = json.dumps(result).encode()
+            avatar = mock.avatars[peer] if hasattr(mock, "avatars") else mock.avatar
+            if isinstance(avatar, bytes):
+                data, content_type = avatar, "image/png"
+            else:
+                data = json.dumps({"profilePictureURL": avatar}).encode()
         self.send_response(200)
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -72,7 +77,11 @@ def check(context, home, mock):
         click("核对身份")
         dialog.get_by_label("接收范围").select_option("all")
         dialog.get_by_label("本次允许媒体附件").check()
+        capture = dialog.get_by_label("自动采集会话头像")
+        expect(capture).to_be_hidden()
         dialog.get_by_label("保持在线连接").check()
+        expect(capture).to_be_checked()
+        capture.uncheck()
         dialog.get_by_label("我确认这是助理").check()
         click("开始接收")
         expect(dialog).to_have_count(0)

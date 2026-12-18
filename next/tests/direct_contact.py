@@ -148,6 +148,7 @@ def check_ui(context, home, runtime):
         dialog.get_by_label("本次允许媒体附件").check()
         dialog.get_by_label("我允许检查").check()
         click("核对身份")
+        dialog.get_by_label("自动采集会话头像").uncheck()
         dialog.get_by_label("我确认这是助理").check()
         click("开始接收")
         expect(dialog).to_have_count(0)

@@ -62,9 +62,11 @@
 
 ## 通讯录和列表头像
 
+- 群组监控授权名册或实时进退群后，可选「查询并补齐成员姓名和头像」。优先使用群本身的建档渠道，选填的默认渠道只写入已启用且渠道为空的群。按已确认的群、成员和号码检查权限。直连可接收授权群后续发送者的公开昵称，不读取群聊正文。对方未公开姓名或头像时不推测。
+- 普通助理持续接收私聊时，开启媒体权限和「本次允许媒体附件」后可选「自动采集会话头像」。后台只按接收范围查询已有或新到的会话，独立于内嵌网页、消息收发及手动查询。头像在加密工作区保存。待关联号码可先收发，匹配到客户中心后在授权有效时转入空头像。自动补齐会跳过人工移除的头像、已有头像、锁定或存在归属冲突的客户。
 - 在「助理通讯录 → 核对名片」选择助理并确认本次读取。只有授权全部私聊、保持在线的普通助理才能主动读取通讯录。专用监控号和客服、VIP 群不提供这个入口。
 - 直连使用本次连接已提供、能核实号码及接收范围的联系人。每次确认后展示可用的名单，不探测未知号码。WAHA 使用本机服务的 `GET /api/contacts/all`，需要该版本支持按标识排序及分页。单次最多 10,000 条。设备可能只提供部分联系人。
-- 选择已开启媒体的直连或 WAHA 助理后，在会话筛选中勾选「加载设备头像」。按可见行逐个加载缩略图，只在本次连接和页面内短暂保留。点开时重新核对原图。WAHA 仅支持本机服务内嵌图像，遇到限流会暂停。关闭、切换助理或重新授权后需再次勾选。
+- 如未启用自动采集，选择已开启媒体的直连或 WAHA 助理后，在会话筛选中勾选「加载设备头像」。按可见行逐个加载缩略图，只在本次连接和页面内短暂保留。点开时重新核对原图。WAHA 仅支持本机服务内嵌图像，遇到限流会暂停。关闭、切换助理或重新授权后需再次勾选。
 - 详情和使用限制见[通讯录与会话头像](../../docs/next/online-0.2.10.md)。
 
 ## 构建
@@ -117,4 +119,4 @@ dotnet run --project next/tests/WebChatProfiles -c Release
 
 运行 `python3 next/tests/device_archive_limited.py` 检查归档索引不可用时的收发、历史和授权失效，运行 `python3 next/tests/device_scope_ui.py` 检查收件范围切换。运行 `python3 next/tests/account_delete.py` 和 `python3 next/tests/account_delete_ui.py` 检查账号删除、配对清理、历史保留和只读状态。
 
-在 Linux 云端按主项目说明构建 Release 版 Bridge、安装测试环境后，运行 `python3 next/tests/device_direct.py` 和 `python3 next/tests/direct_groups.py`。同目录的 `device_history.py`、`device_receipts.py`、`direct_contact.py` 分别检查补收、回执和单人核对。检查使用临时工作区和只生成合成消息的本地子进程，测试脚本有独立的构建摘要。另可运行 `direct_book.py`、`waha_book.py` 和 `device_portraits.py` 检查通讯录与列表头像。真实配对及收发仍需单独验收。
+在 Linux 云端按主项目说明构建 Release 版 Bridge、安装测试环境后，运行 `python3 next/tests/device_direct.py` 和 `python3 next/tests/direct_groups.py`。同目录的 `device_history.py`、`device_receipts.py`、`direct_contact.py` 分别检查补收、回执和单人核对。检查使用临时工作区和只生成合成消息的本地子进程，测试脚本有独立的构建摘要。另可运行 `direct_book.py`、`waha_book.py` 和 `device_portraits.py` 检查通讯录与列表头像。用 `auto_portraits.py`、`chat_portraits_ui.py` 检查采集、展示和待关联移交。用 `group_profiles.py`、`group_profiles_ui.py` 检查群成员资料和渠道。真实配对及收发仍需单独验收。

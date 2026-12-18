@@ -1,4 +1,4 @@
-"""Verify signed snapshots and pre-upgrade undo history with a v7–11 Bridge."""
+"""Verify signed snapshots and pre-upgrade undo history with a v7–12 Bridge."""
 from pathlib import Path
 import os
 from tempfile import TemporaryDirectory
@@ -15,7 +15,7 @@ def check(previous):
     with TemporaryDirectory() as home:
         with patch.object(capture, "bridge", previous), workspace(home, create=True) as call:
             version = call("maintenance.upgradeReport")["当前版本"]
-            assert 7 <= version <= 11
+            assert 7 <= version <= 12
             call("customers.save", **profile)
             call("registry.save", row=dict(phone=profile["phone"], device="独立登记", slot="002"))
             rows = [dict(profile, kind="入金", day="2025-01-10", currency="USD", amount="5",
@@ -34,7 +34,7 @@ def check(previous):
             after = call("maintenance.backup")["id"]
 
         with workspace(home) as call:
-            assert verify(call, id=after)["version"] == 12
+            assert verify(call, id=after)["version"] == 13
             assert call("registry.list")["rows"][0]["role"] == "值班"
             history = call("registry.history", batchId=migrated["batchId"])
             assert "旧库迁移" in history["batch"]["operation"]

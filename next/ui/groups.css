@@ -32,6 +32,10 @@
 .grp-sync p>span { display:inline-block }
 .modal .grp-sync p { margin:0 }
 .grp-check-summary { padding:10px 14px; border-radius:8px; background:var(--rail) }
+.grp-filing { display:grid; gap:8px; line-height:1.6; min-width:0 }
+.grp-filing .field { font-weight:550 }
+.grp-filing .field input { font-weight:400 }
+.grp-filing label:has(input[type=checkbox]) { cursor:pointer }
 @media(max-width:840px) {
   .grp-sync .mt-compare>div:last-child { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between }
 }
@@ -43,6 +47,11 @@
 .grp td small { display:block; max-width:260px; overflow-wrap:anywhere; white-space:normal; margin-top:4px }
 .grp td { padding-block:9px; white-space:normal; overflow-wrap:anywhere }
 .grp td .link { min-height:24px; text-align:left;white-space:normal;overflow-wrap:anywhere }
+.grp td>.grp-member { flex-wrap:nowrap; min-width:156px }
+.grp-member>span:last-child { min-width:0 }
+.grp td .grp-member small { margin-top:1px }
+.grp-portrait { display:grid; place-items:center; flex:none; width:36px; height:36px; border-radius:50%; background:var(--rail); color:var(--quiet) }
+.grp-channel { min-width:74px; max-width:180px }
 .grp .grp-body { white-space:pre-wrap; min-width:180px }
 .grp-form { display:grid; gap:12px }
 .grp-form p { margin:0; font-size:13px }

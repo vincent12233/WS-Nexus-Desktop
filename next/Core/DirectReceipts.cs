@@ -35,9 +35,10 @@ internal sealed partial class DirectClient
 
     internal void CollectReceipts(List<Acknowledgement> batch)
     {
-        // The two pipes share one writer. Never overtake a private batch still waiting for the next poll.
+        // Give live originals a chance to commit first. History can span many polls,
+        // so don't hold live receipts behind it. Early receipts are reconciled below.
         int count=Math.Min(100,acknowledgements.Reader.Count);
-        if(role=="assistant" && PacketsReady)return;
+        if(role=="assistant" && inbox.Reader.TryPeek(out _))return;
         for(int i=0;i<count && acknowledgements.Reader.TryRead(out var row);i++)batch.Add(row);
     }
 }

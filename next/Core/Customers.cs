@@ -921,7 +921,13 @@ public static class Customers
                 SELECT n.value FROM json_each($p0) n WHERE n.value<>'' AND EXISTS(
                     SELECT 1 FROM crm_excluded WHERE phone IN {Maintenance.ExclusionKeys("n.value")})
                 """,r=>r.GetString(0),phones));
-            if(!ownersOnly)waiting.UnionWith(sql.Rows("SELECT DISTINCT phone FROM as_pending WHERE message IS NULL AND phone"+keys,r=>r.GetString(0),phones));
+            if(!ownersOnly)waiting.UnionWith(sql.Rows($"""
+                SELECT DISTINCT phone FROM as_pending WHERE message IS NULL AND phone{keys}
+                UNION ALL SELECT w.phone FROM maintenance_account m
+                CROSS JOIN {Workspace.DirectorySource} w ON w.account=m.code AND w.generation=m.generation
+                    AND w.key IN (SELECT 'directory:'||value FROM json_each($p0) WHERE value<>'')
+                WHERE {Workspace.DirectoryCursor}
+                """,r=>r.GetString(0),phones));
         }
         Plan Prepare(JsonElement row, HashSet<string> seen, bool bulk)
         {

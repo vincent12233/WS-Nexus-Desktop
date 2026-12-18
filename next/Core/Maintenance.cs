@@ -860,8 +860,8 @@ public static partial class Maintenance
             UPDATE seat_link SET edge='',full_at=0;
             """,Stamp);
         StopReceiving(sql,null);
-        if (portable) sql.Exec("""
-            DELETE FROM wa_sync;
+        if (portable) sql.Exec($"""
+            DELETE FROM wa_sync WHERE NOT ({Workspace.IsDirectory});
             UPDATE wa_fill_source SET auto_fill=0 WHERE auto_fill<>0;
             UPDATE auto_batch SET folder='',digest=iif(digest GLOB 'path/*','local-path/'||id,digest);
             """);

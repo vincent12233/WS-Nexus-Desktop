@@ -20,7 +20,7 @@ public static partial class Workspace
          WHERE t.customer=c.id ORDER BY x.stamp DESC,x.message DESC,x.thread DESC LIMIT 1)
         """;
 
-    internal const string RebuildRecency = """
+    internal const string RebuildRecency = $"""
         DELETE FROM ws_recency;
         UPDATE ws_thread AS t SET last_message=(
             SELECT id FROM ws_message WHERE thread=t.id ORDER BY stamp DESC,id DESC LIMIT 1)
@@ -29,6 +29,11 @@ public static partial class Workspace
         INSERT INTO ws_recency(thread,stamp,message)
         SELECT t.id,coalesce(m.stamp,''),coalesce(m.id,0) FROM ws_thread t
         LEFT JOIN ws_message m ON m.id=t.last_message AND m.thread=t.id;
+        UPDATE ws_recency AS x SET stamp=datetime(w.newest,'unixepoch','localtime')
+        FROM {DirectorySource} w JOIN maintenance_account a ON a.code=w.account AND a.generation=w.generation
+        JOIN ws_customer c ON c.phone=w.phone JOIN ws_thread t ON t.customer=c.id AND t.account=w.account
+        WHERE w.edge='device:thread:'||t.id AND x.thread=t.id AND x.message=0 AND w.newest>0
+          AND datetime(w.newest,'unixepoch','localtime') IS NOT NULL;
         """;
 
     internal const string RecentSchema = """
@@ -415,12 +420,12 @@ public static partial class Workspace
             var contacts = Rows($"""
                 WITH page AS MATERIALIZED ({page})
                 SELECT c.id,t.id,c.version,c.name,c.phone,c.job,c.city,c.years,c.group_name,t.account,c.avatar,
-                    coalesce(substr(m.stamp,12),''),coalesce(substr(m.body,1,160),''),t.unread,
+                    substr(x.stamp,12),coalesce(substr(m.body,1,160),''),t.unread,
                     t.draft<>'' OR EXISTS(SELECT 1 FROM as_draft_file WHERE thread=t.id),
                     r.id,r.field,r.suggestion,r.keyword,r.result,substr(a.body,1,240),substr(a.translation,1,240),
                     substr(a.stamp,12),m.outgoing,coalesce(r.decision_version=c.version,0),coalesce(s.pinned,0),coalesce(t.last_message,0),max(coalesce(s.unread_count,0),t.unread),
                     EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>''),
-                    coalesce(substr(m.translation,1,160),''),coalesce(m.stamp,''),d.phase,d.ack,coalesce(ch.kind,''),coalesce(ch.preserved,0),
+                    coalesce(substr(m.translation,1,160),''),x.stamp,d.phase,d.ack,coalesce(ch.kind,''),coalesce(ch.preserved,0),
                     CASE WHEN r.answer IS NOT NULL THEN (SELECT v.kind FROM as_pending x JOIN wa_change v ON v.pending=x.id
                         WHERE x.message=r.answer AND v.preserved=1) END
                 FROM page JOIN ws_thread t ON t.id=page.id JOIN ws_customer c ON c.id=t.customer
@@ -487,6 +492,7 @@ public static partial class Workspace
             {
                 contacts, total, accounts, groups, groupCount = groups.Count, activity, trend,
                 customerCount, waitingCount = Int("SELECT count(*) FROM as_pending WHERE message IS NULL"),
+                directoryOnlyCount = Int("SELECT count(*) "+DirectoryRows),
                 unreadCount = Int("""
                     SELECT (SELECT count(*) FROM ws_thread t INDEXED BY ws_unread CROSS JOIN ws_customer c
                         ON c.id=t.customer WHERE t.unread=1 AND c.archived=0)

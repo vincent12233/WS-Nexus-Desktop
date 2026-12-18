@@ -1,0 +1,12 @@
+.empty-chat .device-list { width:min(100%,780px); min-width:0; text-align:start }
+.device-row[data-private=true] .device-id + .device-id { flex:0 1 220px }
+.device-progress {
+  container-type:inline-size; flex:1 0 100%; min-width:0; padding-top:10px; border-top:1px solid var(--rule);
+  color:var(--quiet); font-size:12px; line-height:1.6; font-variant-numeric:tabular-nums;
+}
+.device-metrics { display:flex; gap:6px 16px; justify-content:space-between; flex-wrap:wrap }
+.device-metrics strong { font-size:14px; color:var(--ink) }
+.device-progress small { display:block; margin-top:5px; font-size:inherit }
+@container (width < 460px) {
+  .device-metrics { display:grid; grid-template-columns:repeat(2,1fr) }
+}

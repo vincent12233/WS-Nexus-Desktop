@@ -479,7 +479,7 @@ function Preview({row,translated,peer='客户',draft=row.hasDraft}) {
     {draft&&<b class="draft-label">草稿</b>}
     {row.outgoing?<>{row.change!=='revoke'&&<Receipt delivery={row.delivery} compact/>}我：</>:row.preview&&peer+'：'}
     {(row.preserved||row.change==='edit')&&changeLabel(row)+' · '}
-    {translated||row.preview||(draft?'未发送':'暂无消息')}
+    {translated||row.preview||(draft?'未发送':row.directoryOnly||!row.lastId&&row.last?'等待同步消息':'暂无消息')}
   </small>
 }
 
@@ -508,7 +508,7 @@ async function inbox(params,base,[start,unlinked]) {
       call('workspace.snapshot',{...params,offset:start,limit:pageSize,inboxPage:true}).then(data=>({
         more:data.more,contacts:data.contacts.map(c=>({...c,avatar:avatarUrl(c.avatar)}))
       })),
-    linked||!base.waitingCount?null:call('assistant.coverage',{kind:'inbox',account,query,offset:unlinked,unreadOnly,draftOnly})
+    linked||!(base.waitingCount||base.directoryOnlyCount)?null:call('assistant.coverage',{kind:'inbox',account,query,offset:unlinked,unreadOnly,draftOnly})
   ])
   const rows=[],queued=unmatched?.rows||[]
   let i=0,j=0
@@ -517,7 +517,7 @@ async function inbox(params,base,[start,unlinked]) {
     if(!c&&!p)break
     if(c&&(!p||c.pinned||c.last>=p.last)){rows.push(c);i++}
     else{
-      rows.push({...p,name:p.phone,outgoing:p.outgoingLast})
+      rows.push({...p,unlinked:true,name:p.phone,outgoing:p.outgoingLast})
       if(++j===queued.length&&unlinked+j<unmatched.total)break
     }
   }
@@ -556,25 +556,27 @@ function useInboxKeys(ready){
   return {move,field:{ref:input,onBlur:clear,onInputCapture:clear,title:'↑ ↓ 选择会话，回车打开，Esc 清空'}}
 }
 
-function SyncSummary({account,connections,login,notify,go}) {
+function SyncSummary({account,connections,login,notify,go,expandScope}) {
   const [open,setOpen]=useState(false)
   const matches=r=>r.role==='assistant'&&(!account||r.account===account)
   const rows=connections.rows.filter(matches),errors=connections.errors.filter(matches)
   const attention=rows.some(r=>r.canRetryArchive||r.historySync==='unsupported')
   const paused=rows.some(r=>r.phase==='reconnecting'||r.archiveWaiting)
   const limited=rows.some(r=>r.archiveLimited)
-  const history=rows.some(r=>['requested','accepted','retrying'].includes(r.historySync)||r.recovering)
+  const history=rows.some(r=>r.historyQueued>0||['requested','accepted','retrying'].includes(r.historySync)||r.recovering)
   const label=errors.length?'有连接已停止':paused?'正在恢复连接':attention?'历史需核对':
     history?'正在同步历史':limited?'接收中 · 后台核对归档':!rows.length?'登录 WhatsApp':rows.length===1?'助理 '+rows[0].account+' 已连接':rows.length+' 个助理已连接'
   const added=rows.reduce((n,r)=>n+r.added+(r.transport==='device'||r.phase==='waiting'?0:r.linked+r.pending),0)
+  const discovered=rows.reduce((n,r)=>n+(r.directoryCount||0),0)
+  const count=!added&&discovered?discovered+' 个会话':'新增 '+added+' 条'
   const connect=()=>{setOpen(false);login()}
   return <>
     <button class="chat-sync" data-issue={!!errors.length||attention||paused}
       onClick={rows.length||errors.length?()=>setOpen(true):connect}>
-      <Radio/><span>{label}</span><small>{rows.length?'新增 '+added+' 条':'同步私聊'}</small><ArrowRight/>
+      <Radio/><span>{label}</span><small>{rows.length?count:'同步私聊'}</small><ArrowRight/>
     </button>
     {open&&<Modal title="WhatsApp 同步状态" wide close={()=>setOpen(false)}>
-      <ActiveConnections inChat connections={{rows,errors}} notify={notify} go={(...args)=>{setOpen(false);go(...args)}}/>
+      <ActiveConnections inChat connections={{rows,errors}} notify={notify} expandScope={item=>{setOpen(false);expandScope(item)}} go={(...args)=>{setOpen(false);go(...args)}}/>
       {!rows.length&&<p>当前没有在线助理。</p>}
       <div class="form-actions">
         {(!account||!rows.length)&&<button class="btn" onClick={connect}>登录 WhatsApp 并同步私聊</button>}
@@ -584,7 +586,7 @@ function SyncSummary({account,connections,login,notify,go}) {
   </>
 }
 
-function People({pendingReplies,login,connections,demo,target,contacts,total,unreadCount,waitingCount,person,openChat,unlinked,openWaiting,notify,accounts,go,choose,account,setAccount,directory,translate,translation,listView,refresh}) {
+function People({firstPage,pendingReplies,login,expandScope,connections,demo,target,contacts,total,unreadCount,waitingCount,directoryOnlyCount=0,person,openChat,unlinked,openWaiting,notify,accounts,go,choose,account,setAccount,directory,translate,translation,listView,refresh}) {
   const pane = useRef()
   // Remember only view controls for this unlocked tab. Re-read messages on return.
   const saved=listView.current.account===account?listView.current:{}
@@ -623,16 +625,19 @@ function People({pendingReplies,login,connections,demo,target,contacts,total,unr
   },[target,account,view,filter])
   useEffect(()=>{
     let live=true
-    const timer=setTimeout(()=>inbox(params,{contacts,total,waitingCount},cursors.current[offset]).then(result=>{
+    const timer=setTimeout(()=>inbox(params,{contacts,total,waitingCount,directoryOnlyCount},cursors.current[offset]).then(result=>{
       if(!live)return
       if(offset&&!result.rows.length)return change({})
       setMatches(result)
     }).catch(e=>{if(live)setMatches({params,rows:[],error:e.message})}),query?160:0)
     return ()=>{live=false;clearTimeout(timer)}
-  },[params,contacts,total,waitingCount])
+  },[params,contacts,total,waitingCount,directoryOnlyCount])
   const result=matches?.params===params?matches:null
+  useEffect(()=>{
+    if(target?.synced&&target.account===account&&result?.rows.length&&view===allChats)firstPage()
+  },[target,account,result])
   function actions(e,c) {
-    if(c.waiting)return
+    if(c.unlinked)return
     e.preventDefault()
     const row=e.currentTarget.closest('.chat-person').querySelector('.person')
     row.focus({preventScroll:true})
@@ -661,13 +666,13 @@ function People({pendingReplies,login,connections,demo,target,contacts,total,unr
       <button class="icon" title="筛选会话" aria-label="筛选会话" aria-pressed={!!account||!!kind||!!listId||draftOnly} onClick={()=>setFilter(!filter)}><Sliders/></button>
       <button class="link" aria-pressed={onlyUnread} onClick={()=>change({category:waiting?'':category,onlyUnread:!onlyUnread})}>{onlyUnread?'查看全部':'未读 '+unreadCount}</button>
     </header>
-    {!trial&&!demo&&!!(contacts.length||waitingCount)&&<SyncSummary {...{account,connections,login,notify,go}}/>}
+    {!trial&&!demo&&!!(contacts.length||waitingCount||directoryOnlyCount)&&<SyncSummary {...{account,connections,login,notify,go,expandScope}}/>}
     <label class="find"><Search/><input type="search" {...field} maxLength={240} aria-label="搜索会话"
       placeholder={waiting?'搜索号码':'搜索姓名、号码或群名'} value={query} onInput={e=>change({query:e.currentTarget.value})}/></label>
     <div class="chat-categories" role="group" aria-label="私聊分类">
       {categories.map(key=><button key={key} aria-pressed={category===key} onClick={()=>selectCategory(key)}
-        title={key==='待关联'?waitingCount+' 条私聊消息待关联客户中心主档':null}>
-        {key||'全部'}{key==='待关联'&&waitingCount>0&&<span aria-hidden="true"/>}
+        title={key==='待关联'?waitingCount+' 条消息待关联'+(directoryOnlyCount?'，另有 '+directoryOnlyCount+' 个会话等待同步消息':''):null}>
+        {key||'全部'}{key==='待关联'&&(waitingCount>0||directoryOnlyCount>0)&&<span aria-hidden="true"/>}
       </button>)}
     </div>
     </div>
@@ -690,29 +695,29 @@ function People({pendingReplies,login,connections,demo,target,contacts,total,unr
     </div>}
     {result?.rows.map(c=>{
       const translated=translation&&!c.hasDraft&&c.previewTranslation
-      const selected=c.waiting?unlinked?.phone===c.phone&&unlinked.account===c.account:c.threadId===person
+      const selected=c.unlinked?unlinked?.phone===c.phone&&unlinked.account===c.account:c.threadId===person
       const button=<button class="person" title={c.name+' · 助理 '+c.account} aria-current={selected?'true':null}
-        aria-keyshortcuts={c.waiting?null:'Shift+F10'} onContextMenu={e=>actions(e,c)}
+        aria-keyshortcuts={c.unlinked?null:'Shift+F10'} onContextMenu={e=>actions(e,c)}
         onKeyDown={e=>{if(!e.isComposing&&(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'))actions(e,c)}}
-        onClick={()=>c.waiting?openWaiting(c):openChat(c.threadId)}>
-        {c.waiting?<span class="avatar initials" aria-hidden="true">{c.phone.slice(-2)}</span>:c.hasPhoto?<RowPortrait key={c.account+'/'+c.threadId+'/'+c.id+'/'+c.version} contact={c}/>:<Avatar contact={c}/>}
+        onClick={()=>c.unlinked?openWaiting(c):openChat(c.threadId)}>
+        {c.unlinked?<span class="avatar initials" aria-hidden="true">{c.phone.slice(-2)}</span>:c.hasPhoto?<RowPortrait key={c.account+'/'+c.threadId+'/'+c.id+'/'+c.version} contact={c}/>:<Avatar contact={c}/>}
         <span>
           <span class="chat-row-title">
             {c.pinned&&<span class="chat-pin" role="img" aria-label="已置顶"><Pin/></span>}
             <strong>{c.name}</strong>
             {!account&&<b data-account={c.account}><span>助理 </span>{c.account}</b>}
-            {!c.waiting&&<InboxTime stamp={c.last}/>}
+            {!c.unlinked&&<InboxTime stamp={c.last}/>}
           </span>
           {pendingReplies.some(t=>t.account===c.account&&(t.threadId?t.threadId===c.threadId&&t.customerId===c.id:t.phone===c.phone))?
             <small class="chat-submitting"><Clock/>发送中…</small>:
-            <Preview row={c} translated={translated} peer={c.waiting?'对方':'客户'}/>}
-          {!!c.waiting&&<small class="chat-unlinked">待关联 · {c.waiting} 条<InboxTime stamp={c.last}/></small>}
+            <Preview row={c} translated={translated} peer={c.unlinked?'对方':'客户'}/>}
+          {!!c.unlinked&&<small class="chat-unlinked">待关联{c.waiting>0&&` · ${c.waiting} 条`}<InboxTime stamp={c.last}/></small>}
         </span>
         {c.unread && <i aria-label={'未读 '+(c.unreadMessages||1)}>{c.unreadMessages>1?(c.unreadMessages>99?'99+':c.unreadMessages):''}</i>}
       </button>
-      return <div class="chat-person" key={c.waiting?c.account+'/'+c.phone:c.threadId}>
-        {c.waiting?button:portraits.row(c,button)}
-        {!c.waiting&&<button class="icon chat-row-more" aria-haspopup="dialog" tabIndex={-1} aria-label={'会话操作 · '+c.name+' · 助理 '+c.account}
+      return <div class="chat-person" key={c.unlinked?c.account+'/'+c.phone:c.threadId}>
+        {c.unlinked?button:portraits.row(c,button)}
+        {!c.unlinked&&<button class="icon chat-row-more" aria-haspopup="dialog" tabIndex={-1} aria-label={'会话操作 · '+c.name+' · 助理 '+c.account}
           title="会话操作 · Shift+F10" onClick={e=>actions(e,c)}><ChevronDown/></button>}
         {!c.hasDraft&&!!c.lastId&&c.preview&&c.change!=='revoke'&&<button class="icon chat-row-translate" data-translated={translated?'true':null} title={translated?'查看最新译文':'翻译最新消息'}
           aria-label={'翻译最新消息 · '+c.name+' · 助理 '+c.account}
@@ -1663,7 +1668,7 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
           </div>
         })}
         {!excerpt&&history?.hasNext&&<button class="link older" disabled={busy} onClick={()=>moreHistory(true)}>较新的消息</button>}
-        {messages?.length===0 && <p class="empty">还没有消息。可记录客户来信或助理回复。</p>}
+        {messages?.length===0 && <p class="empty">{device?'此会话暂未收到消息记录，可以先发送消息。':'还没有消息。可记录客户来信或助理回复。'}</p>}
         {!canSuggest && <button class="link review-mobile" onClick={showProfile}><CircleAlert/>{contact.label}待核对<ArrowRight/></button>}
       </div>
       {!updated&&!excerpt&&!history?.anchor&&<div class="chat-jump">
@@ -1786,9 +1791,9 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
   </>
 }
 
-function WaitingComposer({account,phone,lastPendingId,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}) {
+function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}) {
   const {generation,draft:initial,draftFile,canSend,deliveryWarning}=page.composer
-  const identity={account,phone,generation,lastPendingId}
+  const identity={account,phone,generation,lastPendingId,directoryGeneration}
   const editor=useRef(),picker=useRef(),alive=useRef(true)
   const [busy,setBusy]=useState(false)
   const [failure,setFailure]=useState(false)
@@ -1826,17 +1831,17 @@ function WaitingComposer({account,phone,lastPendingId,page,latest,device,restric
   },[deliveryWarning])
   const pause=device?.phase==='reconnecting'||device?.archiveWaiting
   const connection=device&&!pause?device.ticket+'/'+device.approval:''
-  const proof={...identity,waiting:true,latestPendingId:page.latestPendingId,
+  const proof={...identity,waiting:true,latestPendingId:page.latestPendingId,replyHead:page.replyHead,
     expectedDraft:draft,expectedFile:file?.token||'',quoteId:quoted?.id}
   const issue=failure?'草稿未保存，请复制保留后重新打开':
     !canSend?'请核对国际号码、排除设置或号码归属':restricted?'当前连接未覆盖此号码':!device?'此号码未连接':pause?'正在恢复连接':
     !latest?'返回最新消息后可回复':transfer?'此助理正在发送':file&&!device.media?'本次连接未授权媒体':''
   const enabled=!locked&&!issue&&!!(draft.trim()||file)
   useLayoutEffect(()=>{
-    if(!busy&&tool?.connection&&(tool.connection!==connection||tool.latest!==page.latestPendingId)){
+    if(!busy&&tool?.connection&&(tool.connection!==connection||tool.latest!==page.replyHead)){
       setTool(null);notify('连接或会话已变化，请重新核对。')
     }
-  },[connection,page.latestPendingId,tool,busy])
+  },[connection,page.replyHead,tool,busy])
   async function run(action){
     if(locked)return
     setBusy(true)
@@ -1849,7 +1854,7 @@ function WaitingComposer({account,phone,lastPendingId,page,latest,device,restric
   function prepare(){
     if(!enabled)return
     run(async()=>{
-      const review={connection,latest:page.latestPendingId}
+      const review={connection,latest:page.replyHead}
       if(!device.send){
         const {ticket,approval,phone:sender}=device
         setTool({...review,enable:{ticket,approval,account,phone:sender,peer:phone}})
@@ -1929,7 +1934,7 @@ function WaitingComposer({account,phone,lastPendingId,page,latest,device,restric
   </>
 }
 
-function WaitingThread({item:{account,phone,lastPendingId},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo}) {
+function WaitingThread({item:{account,phone,lastPendingId,directoryGeneration},revision,active,setDrawer,go,openChat,notify,refresh,connections,transfers,login,demo}) {
   const online=!demo&&!trial&&connections.rows.find(r=>r.role==='assistant'&&r.account===account)
   const restricted=online&&(online.knownOnly||online.phone===phone||online.peer&&online.peer!==phone)
   const device=!restricted&&online
@@ -1950,7 +1955,7 @@ function WaitingThread({item:{account,phone,lastPendingId},revision,active,setDr
   useEffect(()=>{
     let live=true
     const through=offset||!bottom.current?boundary.current:0
-    const timer=setTimeout(()=>call('assistant.pending',{account,phone,offset,lastPendingId,text,direction,through}).then(data=>{
+    const timer=setTimeout(()=>call('assistant.pending',{account,phone,offset,lastPendingId,directoryGeneration,text,direction,through}).then(data=>{
       if(!live)return
       if(offset&&!data.rows.length)return move(0)
       boundary.current=through||data.latestPendingId
@@ -2032,19 +2037,21 @@ function WaitingThread({item:{account,phone,lastPendingId},revision,active,setDr
           {row.outgoing&&row.delivery&&<Receipt delivery={row.delivery}/>}
           {compose&&device&&row.canQuote&&!page.composer.draftFile&&<button class="link" onClick={()=>{setQuoted(row);if(!latest){setText('');setDirection('');move(0)}}}>引用回复</button>}</time>
       </div>)}
-      {linked?<p class="empty" role="status">历史消息已归入客户中心的同号档案。</p>:
+      {linked?<p class="empty" role="status">此会话已关联客户中心的同号档案。</p>:
         !page?.rows?.length&&<p class="empty" role="status">{page?.error||(!page?'正在读取消息…':
-          text||direction?'没有匹配的消息':'这组消息已移出待关联列表，请重新选择会话。')}</p>}
+          text||direction?'没有匹配的消息':page.directoryOnly?
+            (device&&!device.archiveWaiting?'已收到 WhatsApp 会话，历史消息尚未返回。可以先发消息。':'历史消息尚未返回。连接助理后可以收发消息。'):
+            '这组消息已移出待关联列表，请重新选择会话。')}</p>}
       {offset>0&&<button class="link older" onClick={()=>move(-pendingSize)}>较新的消息</button>}
     </div>
     {page?.newer&&!linked&&<button class="link chat-latest" onClick={()=>move(0)}><ArrowDown/>有新增消息 · 查看最新</button>}
     {linked?<div class="chat-waiting chat-linked">
-      {!page.deleted&&<button class="link" disabled={scanning} onClick={scan}>{scanning?'正在检查问答…':'检查本会话补档'}</button>}
+      {!page.deleted&&lastPendingId>0&&<button class="link" disabled={scanning} onClick={scan}>{scanning?'正在检查问答…':'检查本会话补档'}</button>}
       <button class="btn primary" onClick={()=>openChat(linked)}>打开已关联会话<ArrowRight/></button>
     </div>:
     page?.deleted?<ReadOnlyDraft deleted draft={page.composer?.draft}/>:
     compose?<WaitingComposer key={page.composer.generation}
-      {...{account,phone,lastPendingId,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}}/>:
+      {...{account,phone,lastPendingId,directoryGeneration,page,latest,device,restricted,transfers,notify,refresh,login,go,quoted,setQuoted}}/>:
       page?.latestPendingId?<div class="chat-waiting">请在桌面工作区连接助理后回复</div>:null}
     {preview&&<Modal title={preview.filename} close={()=>setPreview(null)}>
       <Attachment waiting={{account,phone}} id={preview.id}/>
@@ -2123,6 +2130,15 @@ export function Chat(props) {
   const [quotes]=useState(()=>new Map())
   const transfers=useReplyTransfers(props,quotes)
   const listView=useRef({})
+  const shownInbox=useRef()
+  function firstPage(){
+    if(shownInbox.current===target)return
+    shownInbox.current=target
+    // A narrow window hides the inbox. Reveal it once after login, without
+    // opening a conversation, marking it read or interrupting a draft.
+    if(!panels.current?.querySelector('.people')?.offsetWidth&&!unlinked&&!drawer&&
+      !document.querySelector('dialog[open]')&&!document.activeElement?.matches('[data-chat-draft]'))setDrawer('list')
+  }
   const [jump,setJump]=useState(null)
   const [translation,setTranslation]=useState(true)
   const [translator,translate]=useState(null)
@@ -2237,14 +2253,14 @@ export function Chat(props) {
     {drawer && <button class="chat-scrim" onClick={()=>setDrawer('')} aria-label="关闭浮层"/>}
     {translator&&<InlineTranslation item={translator} close={()=>translate(null)} saved={saved} go={props.go} notify={props.notify}/>}
     {login&&<ChatLogin {...props} account={login.account||seat.account} stoppedTicket={login.stoppedTicket} close={()=>setLogin(false)}/>}
-    {picker}{bookModal}<People login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
+    {picker}{bookModal}<People firstPage={firstPage} expandScope={item=>{setDrawer('');setLogin(item)}} login={()=>{setDrawer('');setLogin(true)}} pendingReplies={transfers.pending} {...{translate,translation,unlinked,listView}} {...props} {...seat} directory={directory} choose={()=>setChoose(true)} person={paused?null:current?.threadId}
       openWaiting={row=>{setUnlinked(row);setPaused(false);setDrawer('')}}
       openChat={id=>{setJump(null);setPaused(false);setUnlinked(null);openChat(id);setDrawer('')}}/>
     {unlinked&&!paused?<WaitingThread active={active&&!drawer&&!login&&!choose&&!book} key={unlinked.account+'/'+unlinked.phone} item={unlinked} connections={props.connections} demo={props.demo} transfers={transfers} login={()=>setLogin({account:unlinked.account})} notify={props.notify} refresh={props.refresh} setDrawer={setDrawer} revision={props.revision} go={props.go}
       openChat={id=>{setUnlinked(null);openChat(id,true)}}/>:
       current&&!paused ? <Thread {...props} {...{transfers,translate,applied,translation,setTranslation,activeDraft,notes,quotes}} panel={props.panel||book||translator} drawer={drawer} key={current.threadId+'/'+current.id} contact={current}
       jump={jump?.threadId===current.threadId?jump:null} consumed={()=>setJump(null)} setDrawer={setDrawer} setCollapsed={setCollapsed}/> :
-      <InboxStatus {...props} account={seat.account} hasChats={!!(contacts.length||props.waitingCount)}
+      <InboxStatus {...props} account={seat.account} hasChats={!!(contacts.length||props.waitingCount||props.directoryOnlyCount)}
         login={()=>setLogin(true)} expandScope={setLogin} showList={showList} choose={()=>setChoose(true)}/>}
   </div>
 }

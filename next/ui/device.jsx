@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { call } from './api.js'
 import { Radio, History } from './icons.js'
 import { Modal } from './modules.jsx'
+import './device-sync.css'
 
 const actions={create:'创建并启动',start:'启动会话',restart:'重启会话',stop:'停止会话',logout:'退出登录',forget:'清除本机配对'}
 const changed=()=>window.dispatchEvent(new Event('nexus-devices'))
@@ -116,7 +117,8 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false}) {
       if(action==='start'&&data.background){
         op.current=null
         changed()
-        notify(seat?'正在读取群目录，请选择要接收的群聊':'助理 '+account+' 已开启后台接收，锁定后继续')
+        const hint=!fromChat?'点击「查看会话」进入消息工作台。':send?'同步期间可逐条确认回复。':'可在会话中授权回复。'
+        notify(seat?'正在读取群目录，请选择要接收的群聊':'助理 '+account+' 已开启后台接收。'+hint)
         if(seat||fromChat)leave('chat',{role:row.role,synced:fromChat})
         else leave()
         return
@@ -201,7 +203,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false}) {
       {direct?'不请求整份历史，可按会话补收。':'WAHA 可能读取会话目录，只获取范围内的私聊消息。'}</p>}
     {single&&<label class="field">测试联系人号码<input value={peer} type="tel" autoComplete="off"
       placeholder="例如 +12025550123" maxLength={24} onInput={e=>{identify(e.currentTarget.value.replace(/[ ()-]/g,''));approve(false)}}/></label>}
-    {direct&&<p class="mt-hint">所选私聊统一接收，包括已归档会话。实时来信计入未读，历史消息静默补收。{single?'单人模式不向手机请求完整历史。':!known&&'历史以手机实际返回为准。'}</p>}
+    {direct&&<p class="mt-hint">所选私聊统一接收，包括已归档会话。{single?'单人模式不向手机请求完整历史。':!known&&'授权后先显示手机返回的会话，历史消息在后台补收。未匹配号码也可回复。'}</p>}
     {config?.media&&<label><input type="checkbox" checked={media} onChange={e=>{setMedia(e.currentTarget.checked);approve(false)}}/> 本次允许媒体附件（含范围内的待关联号码，关闭授权后保留已下载文件）</label>}
   </>
   const controls=phase==='setup' ? [...(direct&&config.remembered?['forget']:[]),...(seat?[]:['transport'])] :
@@ -261,15 +263,15 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false}) {
           <label><input type="checkbox" checked={liveEvents} onChange={e=>{setLiveEvents(e.currentTarget.checked);approve(false)}}/> 接收 WAHA 实时通知 · 有新消息时提前同步</label>
           {liveEvents&&<p class="mt-hint">通知可能包含整个账号的消息。按所选范围同步，不保存通知正文。{!seat&&'已核实的私聊表情会关联到原消息。'}断开后仍定时检查。</p>}
         </>}
-        {!seat&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);approve(false)}}/> 对照客户中心生成补档建议
-          <br/><span class="mt-hint">按完整号码匹配已有客户，从私聊问答提取建议，核对后补空。未匹配的消息留在待关联，不新建客户。</span>
+        {background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 每条回复都要确认</label>}
+        {seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
+        {!seat&&<label><input type="checkbox" checked={suggestFill} onChange={e=>{setSuggestFill(e.currentTarget.checked);setFillWhenLinked(false);approve(false)}}/> 对照客户中心生成补档建议
+          <br/><span class="mt-hint">按完整号码关联已有客户，从私聊问答提取建议。{!known&&'未匹配的消息保留在「待关联」，不新建客户。'}</span>
         </label>}
         {!seat&&suggestFill&&!known&&<label><input type="checkbox" checked={fillWhenLinked}
           onChange={e=>{setFillWhenLinked(e.currentTarget.checked);approve(false)}}/> 匹配后自动补空
           <br/><span class="mt-hint">待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</span>
         </label>}
-        {background&&<label><input type="checkbox" checked={send} onChange={e=>{setSend(e.currentTarget.checked);setSendFiles(false);approve(false)}}/> 允许逐条发送 · 每条回复都要确认</label>}
-        {seat&&send&&<label><input type="checkbox" checked={sendFiles} onChange={e=>{setSendFiles(e.currentTarget.checked);approve(false)}}/> 本次允许向已选群逐件发送附件，不读取群聊附件</label>}
         <p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>
         <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
@@ -283,7 +285,8 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false}) {
           <button class="btn primary" onClick={control}>确认{operationName(operation)}</button></div>
       </div>:<div class="mt-actions">{controls.map(key=><button key={key} class="link" onClick={()=>{ask(key);approve(false);allow(false)}}>{operationName(key)}</button>)}</div>)}
       {busy&&<p role="status">{waiting?'本轮已完成，约 '+Math.ceil(progress.waitSeconds/60)+' 分钟后再次检查':
-        phase==='loadingCode'?'正在获取本机配对码…':phase==='checking'?'正在核对登录身份…':seat?'正在读取群目录…':'正在接收私聊 · 已检查 '+progress.completed+' 个会话'}</p>}
+        phase==='loadingCode'?'正在获取本机配对码…':phase==='checking'?'正在核对登录身份…':seat?'正在读取群目录…':
+          background?'正在开启后台接收…':'正在接收私聊 · 已检查 '+progress.completed+' 个会话'}</p>}
       {interval>0&&progress.lastComplete&&<p class="mt-hint">已完成 {progress.rounds} 轮，共新增 {progress.added} 条。上次完成于 {progress.lastComplete}。下方仅显示当前一轮。</p>}
       {error&&<p class="mt-error" role="alert">{error}</p>}
       {phase==='offline'&&progress.status==='SCAN_QR_CODE'&&<>
@@ -335,6 +338,36 @@ export function archiveNotice(row){
   return row.role==='assistant'&&row.archiveLimited?'正在后台核对归档，已按授权接收私聊。已标记为归档的会话仍需核实。':''
 }
 
+function privateSyncHint(row) {
+  if(row.archiveWaiting||row.phase!=='online')return ''
+  if(row.directoryCount||row.added)return row.send?'可打开会话逐条确认回复。':'可在会话中点击「在线发送」授权回复。'
+  if(row.historyQueued||['requested','accepted'].includes(row.historySync))return '会话和新消息会陆续显示，无需等待历史同步完成。'
+  return ''
+}
+
+function PrivateProgress({row}) {
+  // These are intake counts for this connection, not the current size of the customer list.
+  const counts=[
+    !row.knownOnly&&!row.peer&&['已核对会话',row.directoryCount,'个'],
+    ['实时新增',row.liveReceived,'条'],
+    ['历史补收',row.historyReceived,'条'],
+    !row.knownOnly&&['接收时待关联',row.pending,'条']
+  ].filter(Boolean)
+  const details=[
+    row.historyQueued>0&&'历史待处理 '+row.historyQueued+' 批',
+    row.duplicate>0&&'已去重 '+row.duplicate+' 条',
+    row.skipped>0&&'已跳过 '+row.skipped+' 条',
+    row.invalid>0&&'无法核实 '+row.invalid+' 条',
+    row.excluded>0&&'已排除 '+row.excluded+' 个会话'
+  ].filter(Boolean)
+  return <div class="device-progress" role="group" aria-label="本次连接的接收统计">
+    <div class="device-metrics">
+      {counts.map(([label,value,unit])=><span key={label}>{label} <strong>{value}</strong> {unit}</span>)}
+    </div>
+    {details.length>0&&<small>{details.join(' · ')}</small>}
+  </div>
+}
+
 export function ActiveConnections({connections,go,notify,inChat=false,expandScope}){
   const [busy,working]=useState(false)
   const [pending,review]=useState(null)
@@ -368,11 +401,12 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
       const confirming=canRetry&&reviewed&&!pending.expand
       const expanding=canExpand&&reviewed&&pending.expand
       const notice=archiveNotice(r)
+      const hint=personal&&privateSyncHint(r)
       const retry=r.phase==='reconnecting'
       const waiting=r.phase==='waiting'
       const push=r.liveStatus==='live'
       const state=retry?(direct?'正在重连':r.waitSeconds+' 秒后重连'):r.archiveWaiting?'正在核对归档':r.recovering?'正在补收':push?'实时接收':waiting?'等待下轮':r.phase==='online'?'持续接收':'同步中'
-      return <div class="device-row" key={r.ticket}>
+      return <div class="device-row" data-private={personal} key={r.ticket}>
         <div class={'device-icon'+(retry?' issue':'')}><Radio/></div>
         <div class="device-id">
           <strong>{label(r)}</strong>　<span class="sync-status" data-live={!retry&&!r.archiveWaiting&&(push||r.phase==='online')}>{state}</span>
@@ -381,6 +415,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
           {personal&&!r.archiveWaiting&&historyStatus[r.historySync]&&<small class={r.canRetryArchive?'sync-issue':''} role="status">{historyStatus[r.historySync]}</small>}
+          {hint&&<small>{hint}</small>}
           {r.mediaIssues>0&&<small class="sync-issue" role="status">附件接收异常 {r.mediaIssues} 次，请在手机上核对。仅接收支持的格式，单件最多 8 MiB。</small>}
           {r.events&&<small>{eventState[r.eventStatus]||'等待事件'} · 已记录 {r.eventCount} · 待核对 {r.eventPending} · 中断 {r.eventInterruptions} 次</small>}
           {seat&&!!(r.invalid+r.skipped)&&<small>{direct?'本次':'本轮'}跳过 {r.skipped} 条，无法核实 {r.invalid} 条</small>}
@@ -398,9 +433,10 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           {personal&&<button class="link" onClick={()=>go('enrich',{tab:'coverage',account:r.account})}>归档核对</button>}
           {canRetry&&!confirming&&<button class="link" disabled={busy} onClick={()=>review(r)}>重试历史</button>}
           {(waiting||retry)&&(!direct||!r.account)&&<button class="link" disabled={busy} onClick={()=>run(r,'now')}>立即同步</button>}
-          {!inChat&&<button class="link" onClick={()=>r.account?go('chat',{role:r.role||'assistant',account:r.account}):go('groups',{sync:true})}>{r.account?'查看会话':'同步详情'}</button>}
+          {!inChat&&<button class="link" onClick={()=>r.account?go('chat',{role:r.role||'assistant',account:r.account,synced:r.role==='assistant'}):go('groups',{sync:true})}>{r.account?'查看会话':'同步详情'}</button>}
           <button class="btn" disabled={busy} onClick={()=>run(r,'stop')}>停止连接</button>
         </div>
+        {personal&&r.liveReceived!=null&&<PrivateProgress row={r}/>}
         {expanding&&<div class="mt-actions sync-confirm">
           <span>将停止助理 {r.account} 的当前连接，保留历史和配对。重新核对身份并授权后才会接收全部私聊，包括未匹配号码。取消后续授权将保持断开。</span>
           <button class="btn" disabled={busy} onClick={()=>review(null)}>取消</button>

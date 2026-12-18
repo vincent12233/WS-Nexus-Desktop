@@ -116,6 +116,11 @@ export default function makeSocket(config){
             setImmediate(()=>mark('flushed'));
             return;
         }
+        if(event?.chatHeaders){
+            ev.emit(event.update?'chats.update':'chats.upsert',event.chatHeaders);
+            setImmediate(()=>mark('flushed'));
+            return;
+        }
         if(event?.syncType!=null){
             ev.emit('messaging-history.set',{chats:[],messages:[],...event});
             setImmediate(()=>mark('flushed'));
@@ -294,7 +299,7 @@ const mocks={
 const hook="import {registerHooks} from 'node:module';const mocks="+JSON.stringify(mocks)+
     ";registerHooks({resolve(id,ctx,next){return Object.hasOwn(mocks,id)?{url:'data:text/javascript,'+encodeURIComponent(mocks[id]),shortCircuit:true}:next(id,ctx)}})";
 const jid='123456789@g.us',token='a'.repeat(32);
-async function run(t,groupChat,monitorActions=false,{preview=false,archive='ready'}={}){
+async function run(t,groupChat,monitorActions=false,{preview=false,archive='ready',privateHistoryWindow=0}={}){
     const processArgs=['--import','data:text/javascript,'+encodeURIComponent(hook),fileURLToPath(new URL('./login.mjs',import.meta.url))];
     const child=spawn(process.execPath,processArgs,{stdio:['pipe','pipe','ignore','ipc'],
         env:{...process.env,MOCK_PREVIEW:preview||''}});
@@ -331,7 +336,7 @@ async function run(t,groupChat,monitorActions=false,{preview=false,archive='read
     const send=(id,text='hello')=>write({action:'group-send',token,id:id.repeat(32),jid,text});
     const key=Buffer.alloc(32).toString('base64');
     const privateMode=groupChat==='private';
-    write(privateMode?{key,desktopPrivate:true,privateAccounts:[]}:{key,desktopGroups:true,groupChat,allGroups:true,monitorActions});
+    write(privateMode?{key,desktopPrivate:true,privateAccounts:[],privateHistoryWindow}:{key,desktopGroups:true,groupChat,allGroups:true,monitorActions});
     const identity=await until('online');
     if(privateMode){
         await until('archive-query');
@@ -1100,7 +1105,8 @@ test('directory-only and filtered pages leave the request pending until its own 
     simulate('fail-directory');await until('fail-directory');
     write({...allPrivate,initialSync:true});await until('sync-attempt');
     await page({syncType:3,chats:[{id:peer}],progress:100});
-    assert.ok(packets.some(p=>p.people?.length));
+    assert.deepEqual(packets.filter(p=>p.state==='private-directory').flatMap(p=>p.chats),[{phone:'+12025550101',at:0}]);
+    assert(!packets.some(p=>p.state==='private-batch'));
     const first={syncType:6,peerDataRequestSessionId:'session1'};
     await page({...first,progress:50,messages:[message('room',jid)]});
     await page({upsert:[message('live')]});
@@ -1525,4 +1531,122 @@ test('only delivered private texts and files authorize reads, including permitte
     await configure(false);await read('now',false);
     assert.deepEqual(calls.filter(s=>s.startsWith('read ')).map(s=>JSON.parse(s.slice(5))[0].remoteJid),
         [peer,peer,'33@lid',peer,peer,peer]);
+});
+
+test('only approved conversation headers open a conversation before message history arrives',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private',false,{archive:'pending'});
+    const headers=()=>packets.filter(p=>p.state==='private-directory').flatMap(p=>p.chats);
+    const send=async event=>{simulate(event);await until('flushed');};
+    const at=1730000000,phone='+12025550101';
+    await send({syncType:0,chats:[{id:directPeer,name:'hidden name',conversationTimestamp:at}],
+        messages:[privateRow('hidden early body')]});
+    assert.deepEqual(headers(),[]);
+    write({...allPrivate,includeArchived:true,initialSync:true});await until('sync-attempt');
+    await send({chatHeaders:[{id:directPeer},{id:'12025550199@s.whatsapp.net'},{id:jid},{id:'status@broadcast'},
+        {id:'38@lid',conversationTimestamp:at+2,name:'LID'},{id:'39@lid'},{id:'4242@lid'}]});
+    assert.deepEqual(headers(),[{phone,at}]);
+    assert.equal(archiveRows(packets).length,0);
+    assert.ok(!JSON.stringify(packets).includes('hidden'));
+    await send({alias:{lid:'38@lid',pn:'12025550104@s.whatsapp.net'}});
+    assert.deepEqual(headers()[1],{phone:'+12025550104',at:at+2});
+    await send({syncType:3,chats:[{id:'58@lid',pnJid:'12025550103@s.whatsapp.net'}],
+        lidPnMappings:[{lid:'58@lid',pn:'12025550104@s.whatsapp.net'}]});
+    await send({syncType:6,peerDataRequestSessionId:'another',chats:[{id:'12025550105@s.whatsapp.net'}]});
+    await send({update:true,chatHeaders:[{id:'12025550106@s.whatsapp.net',muteEndTime:at}]});
+    assert.equal(headers().length,2);
+    await send({syncType:6,peerDataRequestSessionId:'session1',chats:[{id:'12025550102@s.whatsapp.net',
+        conversationTimestamp:at,archived:true}]});
+    assert.equal(headers().length,2);
+    simulate('archive-private');await until('archive-private');
+    simulate('proceed');await until('archive-ready');
+    await send({upsert:[]});
+    assert.deepEqual(headers()[2],{phone:'+12025550102',at,archived:true});
+    assert(!packets.some(p=>p.state==='private-batch'));
+});
+
+test('single or known grants discard early chat headers instead of widening on a later grant',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    simulate({chatHeaders:[{id:directPeer}]});await until('flushed');
+    write({action:'add',phone:'+12025550102'});write(readBook);await until('desktop-book');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    simulate('contacts');await until('contacts-ready');
+    simulate({upsert:[]});await until('flushed');
+    assert(!packets.some(p=>p.state==='private-directory'));
+});
+
+test('a stalled historical reader cannot block a new directory, live delivery, or an online reply',{timeout:7000},async t=>{
+    const {until,write,simulate,packets,identity}=await run(t,'private',false,{privateHistoryWindow:1});
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    const send=async event=>{simulate(event);await until('flushed');};
+    simulate({syncType:3,messages:Array.from({length:99},(_,i)=>privateRow('old-'+i))});
+    const first=await until('private-batch');
+    assert.equal(first.flow,true);
+    assert.equal(first.texts.length,96);
+    simulate({syncType:3,chats:[{id:'12025550104@s.whatsapp.net'}]});
+    assert.deepEqual((await until('private-directory')).chats,[{phone:'+12025550104',at:0}]);
+    simulate({upsert:[privateRow('live')]});
+    assert.equal((await until('private-text')).key,'live');
+    const id='B'.repeat(32),phone='+12025550101';
+    write({action:'add',phone});write({action:'send',id,phone,text:'test'});
+    assert.equal((await until('private-sent')).id,id);
+    write({action:'desktop-history-drained',connectionId:'stale'});
+    write(readBook);await until('desktop-book');
+    await send({upsert:[]});
+    assert.equal(packets.filter(p=>p.state==='private-batch').length,1);
+    write({action:'desktop-history-drained',connectionId:identity.connectionId});
+    const second=await until('private-batch');
+    assert.equal(second.flow,true);
+    assert.equal(second.texts.length,3);
+    assert.equal(new Set([...first.texts,...second.texts].map(x=>x.key)).size,99);
+    simulate('reconnect');await until('online');await until('archive-query');
+    simulate('proceed');await until('archive-ready');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    simulate({syncType:3,messages:[privateRow('reset')]});
+    assert.equal((await until('private-batch')).texts[0].key,'reset');
+});
+
+test('directory updates are bounded, sorted by peer freshness and invalidated with the connection grant',{timeout:10000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    const headers=()=>packets.filter(p=>p.state==='private-directory');
+    const send=async event=>{simulate(event);await until('flushed');};
+    const grant=async settings=>{write(settings);write(readBook);await until('desktop-book');};
+    const chats=Array.from({length:205},(_,i)=>({
+        id:(12026660000+i)+'@s.whatsapp.net',conversationTimestamp:1730000000+i,
+        name:'private contact',unreadCount:3,displayName:'private profile'
+    }));
+    await grant(allPrivate);
+    simulate({syncType:3,chats});
+    while(headers().length<3)await until('private-directory');
+    assert.deepEqual(headers().map(h=>h.chats.length),[100,100,5]);
+    assert.deepEqual(headers().flatMap(h=>h.chats),chats.map(c=>({
+        phone:'+'+c.id.split('@')[0],at:c.conversationTimestamp
+    })));
+    await send({chatHeaders:[chats[0],{...chats[1],conversationTimestamp:1730000000}]});
+    assert.equal(headers().length,3);
+    await send({update:true,chatHeaders:[{id:chats[0].id,lastMessageRecvTimestamp:1730100000}]});
+    assert.deepEqual(headers()[3].chats,[{phone:'+12026660000',at:1730100000}]);
+    simulate({chatHeaders:[{id:'61@lid'},{id:directPeer}]});
+    assert.deepEqual((await until('private-directory')).chats,[{phone:'+12025550101',at:0}]);
+    await until('waiting-lid');
+    await grant({action:'sync-settings'});
+    await grant(allPrivate);
+    simulate('proceed');
+    await send({alias:{lid:'61@lid',pn:'12025550106@s.whatsapp.net'}});
+    assert.equal(headers().length,5);
+    assert.equal(archiveRows(packets).length,0);
+});
+
+test('restored offline history resumes only on the new connection after desktop reauthorization',{timeout:5000},async t=>{
+    const {until,write,simulate,packets}=await run(t,'private');
+    const grant=async()=>{write(allPrivate);write(readBook);await until('desktop-book');};
+    await grant();
+    simulate('reconnect');await until('online');await until('archive-query');
+    simulate('proceed');await until('archive-ready');
+    simulate({syncType:3,chats:[{id:directPeer}],messages:[privateRow('on reconnect')]});
+    await until('flushed');
+    assert(!packets.some(p=>p.state==='private-directory' || p.state==='private-batch'));
+    await grant();
+    simulate({upsert:[]});await until('flushed');
+    assert.deepEqual(packets.filter(p=>p.state==='private-directory').flatMap(p=>p.chats),[{phone:'+12025550101',at:0}]);
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['on reconnect']);
 });

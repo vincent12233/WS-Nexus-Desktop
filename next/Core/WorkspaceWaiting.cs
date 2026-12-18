@@ -35,6 +35,13 @@ public static partial class Workspace
         WHERE account=$p0 AND phone=$p1 AND message IS NULL
         """,account,phone);
 
+    // Paging uses the largest inserted ID. Reviewing a reply follows the newest
+    // message in chat order so an older history page cannot cancel the review.
+    internal static long WaitingHead(ModuleDb sql,string account,string phone)=>sql.Id("""
+        SELECT id FROM as_pending INDEXED BY as_waiting WHERE account=$p0 AND phone=$p1 AND message IS NULL
+        ORDER BY stamp DESC,id DESC LIMIT 1
+        """,account,phone);
+
     sealed record DraftFile(string filename,string token);
     sealed record WaitingState(long Generation,string Draft,DraftFile? DraftFile,string? DeliveryWarning,bool CanSend);
 
@@ -78,10 +85,12 @@ public static partial class Workspace
         bool attach=args.TryGetProperty("file",out var file),remove=Flag(args,"remove");
         var text=Text(args,"text",16000,multiline:true);
         if(!args.TryGetProperty("text",out _) || attach&&remove)throw Changed();
-        if(WaitingLast(sql,account,phone)==0)
+        if(WaitingLast(sql,account,phone)==0 && !HasDirectory(sql,account,phone))
         {
             // The last keystroke can cross a roster commit by another window.
-            long linked=Assistant.LinkedThread(sql,Number(args,"lastPendingId"),account,phone);
+            int last=Number(args,"lastPendingId");
+            long linked=last>0 ? Assistant.LinkedThread(sql,last,account,phone) :
+                DirectoryThread(sql,account,phone,Number(args,"directoryGeneration",-1));
             if(attach||remove||linked==0||sql.Exec("""
                 UPDATE ws_thread SET draft=$p1 WHERE id=$p0 AND draft=$p2
                   AND coalesce((SELECT token FROM as_draft_file WHERE thread=$p0),'')=$p3
@@ -128,12 +137,25 @@ public static partial class Workspace
     }
 
     static bool WaitingRecipient(ModuleDb sql,string account,string phone,long generation,bool media) =>
-        Assistant.UnmatchedNumber(sql,phone) && WaitingLast(sql,account,phone)>0 && sql.Id("""
+        Assistant.UnmatchedNumber(sql,phone) && (WaitingLast(sql,account,phone)>0 || HasDirectory(sql,account,phone)) && sql.Id("""
             SELECT 1 FROM maintenance_account m JOIN as_auth a ON a.account=m.code
             LEFT JOIN auto_feed f ON f.account=m.code AND f.generation=m.generation
             WHERE m.code=$p0 AND m.generation=$p1 AND m.role='assistant' AND m.enabled=1
             AND m.binding<>'' AND m.scope='all' AND a.archive=1 AND ($p2=0 OR a.media=1) AND coalesce(f.paused,0)=0
             """,account,generation,media)==1;
+
+    static bool WaitingReviewCurrent(ModuleDb sql,JsonElement args,string account,string phone)
+    {
+        int latest=Number(args,"latestPendingId");
+        if(!args.TryGetProperty("replyHead",out _))return WaitingLast(sql,account,phone)==latest;
+        int head=Number(args,"replyHead",-1);
+        if(head<0 || head>latest || latest>WaitingLast(sql,account,phone) || WaitingHead(sql,account,phone)!=head)return false;
+        // A live message can be timestamped earlier than a message already on screen.
+        return sql.Id("""
+            SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_waiting_unread u ON u.pending=p.id
+            WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL AND p.id>$p2 LIMIT 1
+            """,account,phone,latest)==0;
+    }
 
     static Outbound CheckWaiting(ModuleDb sql,JsonElement args,string operation)
     {
@@ -143,7 +165,7 @@ public static partial class Workspace
         string text=draft.Trim();
         if(Number(args,"threadId")!=0 || Number(args,"customerId")!=0 ||
             !WaitingRecipient(sql,account,phone,generation,token!="") ||
-            WaitingLast(sql,account,phone)!=Number(args,"latestPendingId"))
+            !WaitingReviewCurrent(sql,args,account,phone))
             throw new InvalidOperationException("客户归属、授权或消息已变化，请核对最新会话。");
         var file=sql.Rows("""
             SELECT filename,attachment FROM wa_waiting_draft WHERE account=$p0 AND peer=$p1
@@ -230,6 +252,10 @@ public static partial class Workspace
             }
             ClearWaitingDraft(sql,account,phone,generation,draft.text,draft.token);
         }
+        sql.Exec("""
+            UPDATE wa_sync SET edge='device:thread:'||$p3
+            WHERE account=$p0 AND phone='directory:'||$p1 AND generation=$p2 AND edge='device:directory' AND full_at=0
+            """,account,phone,generation,thread);
         // Transfer duplicate protection in the same transaction, including in-flight sends.
         sql.Exec("""
             INSERT INTO wa_delivery(operation,thread,account,peer,digest,phase,stamp)

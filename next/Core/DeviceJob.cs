@@ -38,7 +38,8 @@ internal sealed partial class DeviceImport
         string lastComplete="";
         bool receiveMedia,send,sendFiles,recovering,suggestFill;
         readonly bool includeArchived;
-        int archivedReceived;
+        int archivedReceived,liveReceived,historyReceived;
+        readonly HashSet<string> directoryPhones=new(StringComparer.Ordinal);
         string lastHistory="",lastLive="";
         long startedAt;
         public string Ticket { get;private set; }=Guid.NewGuid().ToString("N");
@@ -53,7 +54,8 @@ internal sealed partial class DeviceImport
         int wahaApproval;
         public int ApprovalVersion=>direct?.ApprovalVersion??wahaApproval;
         bool LiveWake=>phase=="waiting" && events?.Pending==true;
-        public bool PageReady=>phase=="syncing" && request is {IsCompletedSuccessfully:true};
+        public bool PageReady=>phase=="syncing" && request is {IsCompletedSuccessfully:true} ||
+            phase=="online" && rooms==null && direct is {Status:"WORKING",PacketsReady:true};
         public bool Due=>Environment.TickCount64>=nextCheck || LiveWake || direct is {Status:"WORKING",PacketsReady:true} or {CheckingCustomers:true};
         public bool Finished=>phase=="done" || (!manage && phase=="offline" && status!="SCAN_QR_CODE");
         public Transfer? Sending {get;set;}
@@ -61,8 +63,10 @@ internal sealed partial class DeviceImport
             ticket=Ticket,approval=ApprovalVersion,account=Account,role=Role,image,phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
             watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),notice=rooms?.Notice,
             mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
-            linked,pending,duplicate,skipped,invalid,excluded,rounds,lastComplete,added,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
+            linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
+            excluded,rounds,lastComplete,added,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
             includeArchived,archivedReceived,lastHistory,lastLive,historySync=direct?.HistorySync,mediaIssues=direct?.MediaIssues??client?.MediaIssues??0,
+            directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
             archiveWaiting=direct?.ArchiveWaiting??false,archiveLimited=direct?.ArchiveLimited??false,
             background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
@@ -597,29 +601,58 @@ internal sealed partial class DeviceImport
                 p=>Allowed(sql,p),
                 p=>receiveMedia && Assistant.CanReceiveMedia(sql,Account,p),
                 (p,id,_)=>ExternalIds(sql,p,id).Count);
-            if(batch.Count>0)
+            var directory=device.PollDirectory();
+            if(batch.Count==0 && directory.Count==0)return null;
+            // One short transaction for the whole page rather than a disk commit per
+            // phone. The UI shares this connection, so yield before another page.
+            using var tx=db.BeginTransaction();
+            var write=new ModuleDb(db,tx);
+            Validate(write);
+            using(var commands=write.ReuseCommands())
             {
                 foreach(var group in batch.GroupBy(r=>r.Phone))
                 {
+                    if(!Allowed(write,group.Key))continue;
                     visited.Add(group.Key);
                     var rows=group.Select(r=>r.Message).ToArray();
-                    Save(db,new(group.Key[1..]+"@c.us",group.Key,null),new(rows,rows.Length,0,0,""));
+                    SavePage(write,new(group.Key[1..]+"@c.us",group.Key,null),new(rows,rows.Length,0,0,""));
                 }
-                completed=visited.Count;
-                added=linked+pending;
-                lastComplete=Now;
+                if(directory.Count>0)
+                {
+                    var granted=directory.Where(row=>Allowed(write,row.Phone)).ToArray();
+                    if(granted.Length>0)
+                    {
+                        Committed|=Workspace.SavePrivateDirectory(write,Account,access.Generation,granted);
+                        foreach(var row in granted)
+                        {
+                            directoryPhones.Add(row.Phone);
+                            visited.Add(row.Phone);
+                        }
+                    }
+                }
             }
+            tx.Commit();
+            completed=visited.Count;
+            added=linked+pending;
+            if(batch.Count>0)lastComplete=Now;
             return null;
         }
 
         void Save(SqliteConnection db,WahaClient.Chat chat,WahaClient.Page<WahaClient.Message> page)
         {
-            if(page.Rows.Length==0) return;
+            if(page.Rows.Length==0)return;
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
-            if(!Allowed(sql,chat.Phone)) return;
+            if(!Allowed(sql,chat.Phone))return;
             using var commands=page.Rows.Length>1?sql.ReuseCommands():null;
+            SavePage(sql,chat,page);
+            tx.Commit();
+            client?.RememberMedia(page.Rows);
+        }
+
+        void SavePage(ModuleDb sql,WahaClient.Chat chat,WahaClient.Page<WahaClient.Message> page)
+        {
             long before=sql.Id("SELECT total_changes()");
             long keepLast=0;
             string preserve="";
@@ -714,8 +747,15 @@ internal sealed partial class DeviceImport
                 // A single device page can mix archived history with new messages from the same person.
                 bool fromArchive=direct==null?chat.Archived==true:message.Archived;
                 bool live=direct==null?Background&&message.At>startedAt:message.Notify;
-                var result=Assistant.ReceiveDevice(sql,Account,chat.Phone,external,stamp,WithEarlyReceipts(message),fromArchive,live,
-                    fillGeneration:suggestFill?access.Generation:null,fillWhenLinked:FillWhenLinked);
+                int result;
+                try
+                {
+                    result=Assistant.ReceiveDevice(sql,Account,chat.Phone,external,stamp,WithEarlyReceipts(message),fromArchive,live,
+                        fillGeneration:suggestFill?access.Generation:null,fillWhenLinked:FillWhenLinked);
+                }
+                // A conflicting replay cannot replace a verified original. Keep other
+                // conversations online. Permission, storage and identity errors still stop the job.
+                catch(Assistant.MessageConflict) when(direct!=null){invalid++;continue;}
                 if(message.Change=="edit")ApplyChange(sql,chat.Phone,external,message);
                 ObserveOriginal(sql,chat.Phone,external,message);
                 if(result!=0)
@@ -745,10 +785,13 @@ internal sealed partial class DeviceImport
             }
             bool changed=sql.Id("SELECT total_changes()")!=before;
             if(reached)CommitEdge(sql);
-            tx.Commit();
-            client?.RememberMedia(page.Rows);
             if(changed)Committed=true;
             archivedReceived+=archived;
+            if(direct!=null)
+            {
+                liveReceived+=incremental;
+                historyReceived+=saved.Count-incremental;
+            }
             if(incremental>0)lastLive=Now;
             if(incremental<saved.Count)lastHistory=Now;
             duplicate+=count[0];
@@ -762,8 +805,9 @@ internal sealed partial class DeviceImport
         string? ExistingExternal(ModuleDb sql,string peer,WahaClient.Message message)
         {
             var matches=ExternalIds(sql,peer,message.Id);
-            // A change with ambiguous legacy aliases must neither overwrite a row nor stop this account.
-            if(matches.Count>1 && (message.Change!="" || message.Reactions!=null))return "";
+            // Ambiguous aliases cannot establish a message identity. Do not replace
+            // either original or stop the direct inbox on a single bad replay.
+            if(matches.Count>1 && (direct!=null || message.Change!="" || message.Reactions!=null))return "";
             if(matches.Count>1) throw new InvalidOperationException("同一消息存在多个旧编号，请核对原会话。");
             return matches.SingleOrDefault();
         }

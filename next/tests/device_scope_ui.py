@@ -1,6 +1,7 @@
 """Scope changes and archive status in an offline browser with a synthetic linked device."""
 from shutil import which
 from tempfile import TemporaryDirectory
+from time import time
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -69,6 +70,16 @@ def check(context, home, runtime):
         click("核对身份", dialog)
         expect(confirm).not_to_be_checked()
         expect(dialog.get_by_role("button", name="开始接收")).to_be_disabled()
+        suggestions = dialog.get_by_label("对照客户中心生成补档建议")
+        automatic = dialog.get_by_label("匹配后自动补空")
+        expect(automatic).to_be_checked()
+        confirm.check()
+        suggestions.uncheck()
+        expect(automatic).to_have_count(0)
+        expect(confirm).not_to_be_checked()
+        suggestions.check()
+        expect(automatic).not_to_be_checked()
+        automatic.check()
         for width in (390, 1280):
             page.set_viewport_size({"width": width, "height": 760})
             assert dialog.evaluate("e=>e.scrollWidth<=e.clientWidth")
@@ -87,13 +98,39 @@ def check(context, home, runtime):
         expect(row).to_contain_text("正在后台核对归档，已按授权接收私聊")
         expect(row).to_contain_text("已请求手机历史")
         expect(row).not_to_contain_text("收发已暂停")
+        counts = row.get_by_role("group", name="本次连接的接收统计")
+        expect(counts).to_contain_text("已核对会话 0 个")
+        expect(counts).to_contain_text("实时新增 0 条")
+        expect(counts).to_contain_text("历史补收 0 条")
+        for width in (390, 1280):
+            page.set_viewport_size({"width": width, "height": 760})
+            assert row.evaluate("e=>e.scrollWidth<=e.clientWidth")
+        device.emit("private-directory", chats=[dict(phone=OTHER, at=0)])
+        person = chat.locator(".person").filter(has_text=OTHER)
+        expect(person).to_contain_text("等待同步消息")
         device.private("未匹配号码的实时来信", phone=OTHER)
-        chat.locator(".person").filter(has_text=OTHER).click()
+        expect(person).to_have_count(1)
+        person.click()
         expect(chat.locator(".messages")).to_contain_text("未匹配号码的实时来信")
+        page.set_viewport_size({"width": 390, "height": 760})
+        click("会话列表", chat)
         chat.locator(".chat-sync").click()
         status = page.get_by_role("dialog", name="WhatsApp 同步状态")
         expect(status).to_contain_text("最近新消息")
         expect(status).to_contain_text("正在后台核对归档")
+        counts = status.get_by_role("group", name="本次连接的接收统计")
+        expect(counts).to_contain_text("已核对会话 1 个")
+        expect(counts).to_contain_text("实时新增 1 条")
+        older = dict(phone=OTHER, key="previous", outgoing=False, at=int(time())-90, body="更早的历史消息")
+        device.emit("private-batch", texts=[older])
+        expect(counts).to_contain_text("历史补收 1 条")
+        expect(counts).to_contain_text("接收时待关联 2 条")
+        device.emit("private-batch", texts=[older])
+        expect(counts).to_contain_text("已去重 1 条")
+        expect(counts).to_contain_text("历史补收 1 条")
+        for width in (390, 1280):
+            page.set_viewport_size({"width": width, "height": 760})
+            assert status.evaluate("e=>e.scrollWidth<=e.clientWidth")
         device.emit("archive-ready")
         expect(status).not_to_contain_text("后台核对归档")
         assert not errors, errors

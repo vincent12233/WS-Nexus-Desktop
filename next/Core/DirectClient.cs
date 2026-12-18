@@ -31,6 +31,19 @@ internal sealed partial class DirectClient : IDisposable
     readonly CancellationTokenSource stop=new();
     readonly SemaphoreSlim writer=new(1,1);
     readonly Channel<(JsonElement Data,bool Archive)> inbox=Channel.CreateBounded<(JsonElement,bool)>(8);
+    // The helper waits for a credit before writing another history page. Keep one
+    // extra window for authenticated pages received just before a socket rotates.
+    // Neither history nor directory packets occupy slots needed by live messages.
+    const int HistoryWindow=4;
+    readonly Channel<(JsonElement Data,bool Archive)> historyPages=Channel.CreateBounded<(JsonElement,bool)>(HistoryWindow*2);
+    readonly Channel<(JsonElement Data,bool Archive)> historyOffers=Channel.CreateBounded<(JsonElement,bool)>(64);
+    // Some devices deliver one chat at a time. Drain up to 100 metadata rows
+    // together so a directory of individual updates cannot monopolize the pipe.
+    readonly Channel<(string Connection,string Phone,long At)> directory=
+        Channel.CreateBounded<(string,string,long)>(10000);
+    internal int HistoryQueued=>historyPages.Reader.Count;
+    internal bool PacketsReady=>inbox.Reader.TryPeek(out _) || historyPages.Reader.TryPeek(out _) ||
+        historyOffers.Reader.TryPeek(out _) || directory.Reader.TryPeek(out _);
     readonly string self,identity,scope,role;
     readonly bool offeredMedia;
     volatile IReadOnlySet<string>? known;
@@ -57,6 +70,8 @@ internal sealed partial class DirectClient : IDisposable
     internal bool ArchiveLimited=>archiveLimited;
     internal bool ContactsPaused=>archiveWaiting || archiveLimited;
     internal int MediaIssues {get;private set;}
+    internal int InvalidRows {get;private set;}
+    internal int FilteredRows {get;private set;}
     internal bool ArchiveVerified=>includeArchived && !archiveWaiting && Connection!="" && verifiedArchive==Connection;
 
     sealed class Pending(string target,string grant="",string text="",string originalId="",string control="",bool outgoing=true)
@@ -152,7 +167,7 @@ internal sealed partial class DirectClient : IDisposable
                 child.StandardInput.AutoFlush=true;
                 // No discovery, media or history until the operator confirms the verified identity.
                 child.StandardInput.WriteLine(role=="assistant"
-                    ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>()})
+                    ?JsonSerializer.Serialize(new {key,desktopPrivate=true,privateAccounts=Array.Empty<object>(),privateHistoryWindow=HistoryWindow})
                     :JsonSerializer.Serialize(new {key,desktopGroups=true,allGroups=true,groupChat=role!="monitor",monitorActions}));
                 _=Task.Run(ReadLoop);
             }
@@ -375,7 +390,18 @@ internal sealed partial class DirectClient : IDisposable
                     current.Echo=data.GetProperty("at").GetInt64();
                     current.Ack=Workspace.MergeAck(current.Ack,Ack(data));
                 }
-                else if(kind is "desktop-change" or "desktop-reaction" or "private-text" or "private-batch" or "private-media-offer" or "private-media" or "private-media-error")
+                else if(kind=="private-directory")
+                    await QueueDirectory(data,packetConnection);
+                else if(kind=="private-batch")
+                {
+                    if(data.TryGetProperty("texts",out var texts) && texts.ValueKind==JsonValueKind.Array &&
+                        texts.GetArrayLength() is >0 and <=100)
+                        await historyPages.Writer.WriteAsync((data.Clone(),ArchiveVerified && Connection==packetConnection),stop.Token);
+                    else if(data.Flag("flow"))_=ReturnHistoryCredit(packetConnection);
+                }
+                else if(kind=="private-media-offer" && data.Flag("history"))
+                    await historyOffers.Writer.WriteAsync((data.Clone(),ArchiveVerified && Connection==packetConnection),stop.Token);
+                else if(kind is "desktop-change" or "desktop-reaction" or "private-text" or "private-media-offer" or "private-media" or "private-media-error")
                     await inbox.Writer.WriteAsync((data.Clone(),ArchiveVerified && Connection==packetConnection),stop.Token);
             }
             Fail("设备进程已结束，请重新连接。");
@@ -420,6 +446,44 @@ internal sealed partial class DirectClient : IDisposable
 
     bool Includes(string number)=>Phone(number)&&number!=self&&(known?.Contains(number)??(scope==""||number==scope));
 
+    // Only a verified full-inbox grant can discover a peer without a message.
+    // Do not retain names, contact cards or arbitrary fields from the helper.
+    async ValueTask QueueDirectory(JsonElement data,string connection)
+    {
+        if(!AllPrivate || connection=="" || connection!=Connection || archiveWaiting ||
+            verifiedArchive!=connection && !ArchiveLimited ||
+            !data.TryGetProperty("chats",out var chats) || chats.ValueKind!=JsonValueKind.Array ||
+            chats.GetArrayLength() is 0 or >100)return;
+        long limit=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+300;
+        foreach(var row in chats.EnumerateArray())
+        {
+            if(row.ValueKind!=JsonValueKind.Object || row.TryGetProperty("jid",out _) ||
+                !row.TryGetProperty("phone",out var peer) || peer.ValueKind!=JsonValueKind.String ||
+                peer.GetString() is not {} phone || !Includes(phone) ||
+                !row.TryGetProperty("at",out var stamp) || stamp.ValueKind!=JsonValueKind.Number ||
+                !stamp.TryGetInt64(out long at) || at!=0 && (at<1_230_768_000 || at>limit) ||
+                row.TryGetProperty("archived",out _) && (!TryFlag(row,"archived",out bool archived) || archived && !ArchiveVerified))
+                continue;
+            await directory.Writer.WriteAsync((connection,phone,at),stop.Token);
+        }
+    }
+
+    internal IReadOnlyList<(string Phone,long At)> PollDirectory()
+    {
+        if(!active || !AllPrivate || Status!="WORKING")return [];
+        var rows=new List<(string Phone,long At)>();
+        while(rows.Count<100 && directory.Reader.TryRead(out var row))
+            if(row.Connection==Connection)rows.Add((row.Phone,row.At));
+        return rows;
+    }
+
+    async Task ReturnHistoryCredit(string connection)
+    {
+        if(connection=="" || Connection!=connection)return;
+        try { await Write(new {action="desktop-history-drained",connectionId=connection},connection,stop.Token); }
+        catch { if(!stop.IsCancellationRequested && connection==Connection)Fail("设备历史接收中断，请重新连接。"); }
+    }
+
     internal IReadOnlyList<(string Phone,WahaClient.Message Message)> Poll(
         Func<string,bool> allowed,Func<string,bool> mediaAllowed,Func<string,string,bool,int> matchCount)
     {
@@ -428,14 +492,22 @@ internal sealed partial class DirectClient : IDisposable
         bool CanFetch(string phone)=>media && Includes(phone) && allowed(phone) && mediaAllowed(phone);
         void Add(JsonElement item,bool verified,bool file=false,bool batch=false)
         {
-            bool archived=item.Flag("archived");
-            if(archived && !verified)return;
-            string phone=item.Text("phone"),id=PacketKey(item);
-            if(id=="" || !Includes(phone) || !allowed(phone))return;
-            string body=item.GetProperty(file?"caption":"body").GetString()??"";
-            var at=item.GetProperty("at").GetInt64();
-            var outgoing=item.Flag("outgoing");
-            if(at<1_230_768_000 || at>DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400 || body.Length>16000 || body.Contains('\0'))return;
+            // A malformed history entry must not cancel the whole connection or
+            // roll back unrelated live messages in the same poll.
+            bool archived=false;
+            if(item.ValueKind!=JsonValueKind.Object ||
+                !item.TryGetProperty("phone",out var address) || address.ValueKind!=JsonValueKind.String ||
+                address.GetString() is not {} phone || !Phone(phone) ||
+                !item.TryGetProperty("at",out var stamp) || stamp.ValueKind!=JsonValueKind.Number ||
+                !stamp.TryGetInt64(out long at) || at<1_230_768_000 || at>DateTimeOffset.UtcNow.ToUnixTimeSeconds()+86400 ||
+                !TryFlag(item,"outgoing",out bool outgoing) ||
+                item.TryGetProperty("archived",out _) && !TryFlag(item,"archived",out archived) ||
+                !item.TryGetProperty(file?"caption":"body",out var caption) || caption.ValueKind!=JsonValueKind.String)
+            {InvalidRows++;return;}
+            var id=PacketKey(item);
+            var body=caption.GetString()!;
+            if(id=="" || body.Length>16000 || body.Contains('\0')){InvalidRows++;return;}
+            if(archived && !verified || !Includes(phone) || !allowed(phone)){FilteredRows++;return;}
             byte[]? bytes=null;
             string name="";
             if(file)
@@ -451,7 +523,7 @@ internal sealed partial class DirectClient : IDisposable
                 rows.Add((phone,new(Key(phone,outgoing,id),body,outgoing,at,outgoing?Ack(item):null,name,bytes,archived,
                     !batch && !item.Flag("history") && item.Flag("notify"),Reactions:Reactions(item))));
         }
-        for(int i=0;i<8 && rows.Count<100 && inbox.Reader.TryRead(out var packet);i++)
+        bool Consume((JsonElement Data,bool Archive) packet)
         {
             var payload=packet.Data;
             string connection=payload.Text("connectionId");
@@ -480,7 +552,6 @@ internal sealed partial class DirectClient : IDisposable
                         string.IsNullOrWhiteSpace(text) || text.Length>16000 || text.Contains('\0')))break;
                     rows.Add((peer,new(keyId,text,sent,0,Change:change,ChangedAt:at)));
                     break;
-                case "private-batch": foreach(var row in payload.GetProperty("texts").EnumerateArray()) Add(row,verified,batch:true);break;
                 case "private-media-offer":
                     if(connection=="")connection=Connection;
                     if(connection!=Connection)break;
@@ -506,9 +577,20 @@ internal sealed partial class DirectClient : IDisposable
                 case "private-media-error":
                     if(CanFetch(payload.Text("phone")))MediaIssues++;
                     break;
-                case "private-media": Add(payload,verified,file:true);return rows;
+                case "private-media": Add(payload,verified,file:true);return false;
                 default: Add(payload,verified);break;
             }
+            return true;
+        }
+        // Service live traffic first, then a bounded share of pending downloads
+        // and one history page. Continuous arrivals must not starve backfill.
+        for(int i=0;i<8 && inbox.Reader.TryRead(out var live);i++)
+            if(!Consume(live))return rows; // One attachment per commit, ahead of later history.
+        for(int i=0;i<8 && historyOffers.Reader.TryRead(out var offer);i++)Consume(offer);
+        if(historyPages.Reader.TryRead(out var page))
+        {
+            if(page.Data.Flag("flow"))_=ReturnHistoryCredit(page.Data.Text("connectionId"));
+            foreach(var row in page.Data.GetProperty("texts").EnumerateArray())Add(row,page.Archive,batch:true);
         }
         return rows;
     }

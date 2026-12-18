@@ -172,7 +172,7 @@ internal sealed partial class DeviceImport(object serial)
                 var sql=new ModuleDb(db,tx);
                 if(Read(sql,a.Account)!=a)throw Changed();
                 sql.Exec("UPDATE maintenance_account SET transport=$p1,revision=revision+1,stamp=$p2 WHERE code=$p0",a.Account,transport,Now);
-                sql.Exec("DELETE FROM wa_sync WHERE account=$p0",a.Account);
+                sql.Exec($"DELETE FROM wa_sync WHERE account=$p0 AND NOT ({Workspace.IsDirectory})",a.Account);
                 sql.Log("切换助理接入方式","助理 "+a.Account+" · "+(direct?"本机 WAHA":"设备直连"));
                 tx.Commit();
                 return new {transport};

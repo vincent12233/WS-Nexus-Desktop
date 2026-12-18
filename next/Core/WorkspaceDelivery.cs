@@ -180,7 +180,8 @@ public static partial class Workspace
             throw new InvalidOperationException("附件说明最多 1024 个字符，请缩短草稿后重新核对。");
         var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
             item.ThreadId,item.CustomerId,item.Name,item.Account,item.Generation,item.Phone,item.Draft,item.FileToken,item.Filename,
-            version=Number(args,"version"),last=Number(args,waiting?"latestPendingId":"lastId"),item.ReplyTo,digest,prior=prior?.key
+            version=Number(args,"version"),last=Number(args,waiting?"latestPendingId":"lastId"),
+            replyHead=waiting?Number(args,"replyHead",-1):-1,item.ReplyTo,digest,prior=prior?.key
         })));
         if(begin)
         {

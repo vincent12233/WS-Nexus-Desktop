@@ -373,10 +373,13 @@ def check_chat_sync(context, home, runtime):
         assert device.commands("sync-settings")[0]["initialSync"]
         device.emit("private-sync", result="requested")
         expect(chat).to_contain_text("已请求手机历史")
+        page.set_viewport_size({"width": 640, "height": 780})
         device.emit("private-batch", texts=[dict(phone=CONTACT, key="first", body="手机历史",
                                                  outgoing=False, at=int(time()) - 120, archived=True)])
         device.emit("private-sync", result="received")
-        page.set_viewport_size({"width": 640, "height": 780})
+        # First sync reveals the list once. Closing it must preserve manual navigation.
+        expect(chat.locator(".person").filter(has_text="手机历史")).to_be_visible()
+        click("关闭浮层", chat)
         click("请选择会话", chat)
         chat.locator(".person").filter(has_text="手机历史").click()
         expect(chat.locator(".messages")).to_contain_text("手机历史")

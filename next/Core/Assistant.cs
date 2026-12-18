@@ -407,6 +407,8 @@ public static partial class Assistant
         return result;
     }
 
+    internal sealed class MessageConflict() : InvalidOperationException("同一会话的消息编号已用过，但时间、原文或方向不同。请核对原账号和消息编号后重试。");
+
     // Matching never creates a customer. Keeping the external id prevents a replay even after cleanup.
     public static int Receive(ModuleDb sql,string account,string phone,string external,string stamp,bool outgoing,string body,
         bool archived=false,bool live=false,bool backfill=false,bool platform=false,long? fillGeneration=null,bool fillWhenLinked=false)
@@ -428,7 +430,7 @@ public static partial class Assistant
                     SELECT 1 FROM wa_change WHERE pending=p.id))) OR (p.external GLOB 'txt:*' AND p.stamp<>$p5))
                 AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=p.message)
                 """,account,phone,external,outgoing,body,stamp,platform||backfill)==1)
-                throw new InvalidOperationException("同一会话的消息编号已用过，但时间、原文或方向不同。请核对原账号和消息编号后重试。");
+                throw new MessageConflict();
             return 0;
         }
         var row=sql.Id("SELECT last_insert_rowid()");
@@ -464,11 +466,6 @@ public static partial class Assistant
             INSERT INTO ws_message(thread,outgoing,body,translation,stamp) VALUES($p0,$p1,$p2,'',$p3) RETURNING id
             """,thread,outgoing,body,stamp);
         sql.Exec("UPDATE as_pending SET message=$p1,body='' WHERE id=$p0",row,message);
-        if(sql.Exec("""
-            INSERT INTO as_meta(message,filename,attachment)
-            SELECT $p1,filename,attachment FROM wa_waiting_media WHERE pending=$p0
-            """,row,message)!=0)
-            sql.Exec("DELETE FROM wa_waiting_media WHERE pending=$p0",row);
         if(backfill)return; // A requested earlier page cannot replace the latest preview, even within one second.
         if(live)
         {
@@ -487,6 +484,7 @@ public static partial class Assistant
     // The customer may have been filed by a monitor while this assistant was paused.
     internal static void Relink(ModuleDb sql,string account)
     {
+        Workspace.RelinkDirectory(sql,account);
         var phones=sql.Rows("""
             SELECT DISTINCT p.phone FROM as_pending p INDEXED BY as_waiting JOIN ws_customer c ON c.phone=p.phone
             WHERE p.account=$p0 AND p.message IS NULL AND c.archived=0 AND c.phone<>''
@@ -496,42 +494,93 @@ public static partial class Assistant
 
     public static int LinkPending(ModuleDb sql,string phone,string account="")
     {
-        if(phone=="" || sql.Id("SELECT 1 FROM as_pending INDEXED BY as_waiting WHERE message IS NULL AND phone=$p0 LIMIT 1",phone)==0) return 0;
+        if(phone=="")return 0;
+        Workspace.LinkPrivateDirectory(sql,phone,account);
+        if(sql.Id("SELECT 1 FROM as_pending INDEXED BY as_waiting WHERE message IS NULL AND phone=$p0 LIMIT 1",phone)==0)return 0;
         var customer=Customer(sql,phone);
-        if(customer==0) return 0;
+        if(customer==0)return 0;
+
+        // The caller holds the write transaction. Only select IDs and flags here, never all the
+        // message bodies or attachments. Preserve the same tie order across assistants and pages.
+        int before=checked((int)sql.Id("SELECT max(id) FROM ws_message")),next=before;
         var pending=sql.Rows("""
-            SELECT p.id,p.account,p.stamp,p.outgoing,p.body,p.external,a.ack,f.auto_fill,u.pending
+            SELECT p.id,p.account,f.auto_fill,
+                NOT p.outgoing AND (u.pending IS NOT NULL OR (p.external NOT GLOB 'wa:*' AND
+                    p.external NOT GLOB 'txt:*' AND p.stamp>=coalesce(last.stamp,'')))
             FROM as_pending p INDEXED BY as_waiting LEFT JOIN wa_waiting_unread u ON u.pending=p.id
             LEFT JOIN maintenance_account m ON m.code=p.account
-            LEFT JOIN wa_pending_ack a ON a.pending=p.id
             LEFT JOIN wa_fill_source f ON f.pending=p.id AND f.generation=m.generation
+            LEFT JOIN ws_thread t ON t.customer=$p2 AND t.account=p.account
+            LEFT JOIN ws_message last ON last.id=t.last_message
             WHERE p.phone=$p0 AND p.message IS NULL AND ($p1='' OR p.account=$p1)
               AND (m.code IS NULL OR m.enabled=1 AND m.scope='all' AND m.binding<>'' AND m.role='assistant')
               AND ((p.archived=0 AND p.external NOT GLOB 'wa:*' AND p.external NOT GLOB 'txt:*')
                 OR EXISTS(SELECT 1 FROM as_auth h WHERE h.account=p.account AND h.archive=1))
             ORDER BY p.stamp,p.id
-            """,r => new { id=r.GetInt64(0),account=r.GetString(1),stamp=r.GetString(2),outgoing=r.GetBoolean(3),
-                body=r.GetString(4),external=r.GetString(5),ack=r.IsDBNull(6)?(int?)null:r.GetInt32(6),
-                suggest=!r.IsDBNull(7),autoFill=!r.IsDBNull(7) && r.GetBoolean(7),unread=!r.IsDBNull(8) },phone,account);
-        int before=(int)sql.Id("SELECT max(id) FROM ws_message");
-        foreach(var p in pending)
+            """,r=>(id:r.GetInt64(0),account:r.GetString(1),suggest:!r.IsDBNull(2),
+                autoFill:!r.IsDBNull(2) && r.GetBoolean(2),unread:r.GetBoolean(3),message:checked(++next)),
+            phone,account,customer);
+        if(pending.Count==0)return 0;
+        var owners=pending.GroupBy(p=>p.account).ToArray();
+        foreach(var owner in owners)
+            sql.Exec("INSERT OR IGNORE INTO ws_thread(customer,account) VALUES($p0,$p1)",customer,owner.Key);
+        foreach(var page in pending.Chunk(256))
+            MovePending(sql,customer,JsonSerializer.Serialize(page.Select(p=>p.id)),page[0].message);
+
+        // Transfer the draft and update each preview only once. A delayed live arrival counts
+        // as unread even when an existing message is newer. Backfilled WA history stays quiet.
+        foreach(var owner in owners)
         {
-            Link(sql,customer,p.id,p.account,p.stamp,p.outgoing,p.body,p.external,live:p.unread);
-            if(p.unread)sql.Exec("DELETE FROM wa_waiting_unread WHERE pending=$p0",p.id);
-            if(p.ack==null) continue;
-            Workspace.UpdateAck(sql,p.account,phone,p.external,p.ack);
-            sql.Exec("DELETE FROM wa_pending_ack WHERE pending=$p0",p.id);
-        }
-        // Link every message before moving the draft and evaluating the conversation in timestamp order.
-        foreach(var batch in pending.GroupBy(p=>p.account))
-        {
-            var thread=sql.Id("SELECT id FROM ws_thread WHERE customer=$p0 AND account=$p1",customer,batch.Key);
-            Workspace.LinkWaiting(sql,batch.Key,phone,thread);
-            if(batch.Any(p=>p.suggest))SuggestReceived(sql,batch.Key,phone,before);
+            var thread=sql.Id("SELECT id FROM ws_thread WHERE customer=$p0 AND account=$p1",customer,owner.Key);
+            int unread=owner.Count(p=>p.unread);
+            sql.Exec("""
+                UPDATE ws_thread SET last_message=CASE WHEN
+                    (SELECT stamp FROM ws_message WHERE id=$p1)<(SELECT stamp FROM ws_message WHERE id=last_message)
+                    THEN last_message ELSE $p1 END,unread=CASE WHEN $p2>0 THEN 1 ELSE unread END WHERE id=$p0
+                """,thread,owner.Last().message,unread);
+            if(unread>0)sql.Exec("""
+                INSERT INTO as_pref(thread,unread_count) VALUES($p0,$p1)
+                ON CONFLICT(thread) DO UPDATE SET unread_count=unread_count+$p1
+                """,thread,unread);
+            Workspace.LinkWaiting(sql,owner.Key,phone,thread);
+            // Only an interrupted device send needs the extra key, owner and payload
+            // checks. Do this after moving both the original operation and its echo.
+            if(sql.Id("""
+                SELECT 1 FROM wa_delivery WHERE account=$p0 AND peer=$p1
+                AND phase IN ('sending','unknown') AND operation GLOB 'device:*' LIMIT 1
+                """,owner.Key,phone)==1)
+                foreach(var receipt in sql.Rows("""
+                    SELECT p.external,d.ack FROM wa_delivery d JOIN as_pending p ON p.message=d.message
+                    WHERE d.thread=$p0 AND d.message>$p1 AND d.ack>0
+                    """,r=>(external:r.GetString(0),ack:r.GetInt32(1)),thread,before))
+                    Workspace.UpdateAck(sql,owner.Key,phone,receipt.external,receipt.ack);
+            if(owner.Any(p=>p.suggest))SuggestReceived(sql,owner.Key,phone,before);
         }
         if(pending.Any(p=>p.autoFill))FillLinked(sql,customer,before);
-        if(pending.Count>0) sql.Log("关联已有私聊",pending.Count+" 条");
+        sql.Log("关联已有私聊",pending.Count+" 条");
         return pending.Count;
+    }
+
+    // Each page uses one consecutive ID range. Keeping as_pending IDs preserves external
+    // deduplication, quote references, delivery state and the original autofill grants.
+    static void MovePending(ModuleDb sql,int customer,string ids,int first)
+    {
+        sql.Exec("""
+            INSERT INTO ws_message(id,thread,outgoing,body,translation,stamp)
+            SELECT $p1+j.key,t.id,p.outgoing,p.body,'',p.stamp
+            FROM json_each($p0) j CROSS JOIN as_pending p ON p.id=j.value
+            JOIN ws_thread t ON t.customer=$p2 AND t.account=p.account;
+            UPDATE as_pending SET message=$p1+j.key,body='' FROM json_each($p0) j WHERE as_pending.id=j.value;
+            INSERT INTO as_meta(message,filename,attachment)
+            SELECT $p1+j.key,f.filename,f.attachment FROM json_each($p0) j CROSS JOIN wa_waiting_media f ON f.pending=j.value;
+            INSERT INTO wa_delivery(thread,account,peer,phase,message,ack)
+            SELECT m.thread,p.account,p.phone,'observed',m.id,a.ack FROM json_each($p0) j
+            CROSS JOIN wa_pending_ack a ON a.pending=j.value JOIN as_pending p ON p.id=a.pending AND p.outgoing=1
+            JOIN ws_message m ON m.id=p.message;
+            DELETE FROM wa_waiting_media WHERE pending IN (SELECT value FROM json_each($p0));
+            DELETE FROM wa_waiting_unread WHERE pending IN (SELECT value FROM json_each($p0));
+            DELETE FROM wa_pending_ack WHERE pending IN (SELECT value FROM json_each($p0));
+            """,ids,first,customer);
     }
 
     static string ImportPhone(JsonElement args)
@@ -599,7 +648,7 @@ public static partial class Assistant
     // Keep the chat list on the pending index, independent of the size of the message history.
     static object Inbox(ModuleDb sql,JsonElement args)
     {
-        var rows=sql.Rows("""
+        var rows=sql.Rows($"""
             WITH chats AS (
                 SELECT p.account,p.phone,count(*) waiting,max(p.stamp) last,count(u.pending) unread,
                     EXISTS(SELECT 1 FROM wa_waiting_draft d WHERE d.account=p.account AND d.peer=p.phone
@@ -607,12 +656,21 @@ public static partial class Assistant
                 FROM as_pending p INDEXED BY as_waiting LEFT JOIN wa_waiting_unread u ON u.pending=p.id
                 WHERE p.message IS NULL AND ($p0='' OR p.account=$p0) AND instr(p.phone,$p1)>0
                 GROUP BY p.phone,p.account
+                UNION ALL
+                SELECT w.account,w.phone,0,
+                    CASE WHEN w.newest>0 THEN datetime(w.newest,'unixepoch','localtime') ELSE '' END,0,
+                    EXISTS(SELECT 1 FROM wa_waiting_draft d WHERE d.account=w.account AND d.peer=w.phone
+                        AND d.generation=w.generation)
+                {Workspace.DirectoryRows}
+                  AND $p3=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
             ), page AS (
                 SELECT *,count(*) OVER() total FROM chats WHERE ($p3=0 OR unread>0) AND ($p4=0 OR draft)
                 ORDER BY last DESC,account,phone LIMIT 50 OFFSET $p2
             )
-            SELECT c.account,c.phone,c.waiting,c.last,c.total,p.outgoing,substr(p.body,1,160),a.ack,p.id,c.draft,c.unread
-            FROM page c JOIN as_pending p ON p.id=(
+            SELECT c.account,c.phone,c.waiting,c.last,c.total,coalesce(p.outgoing,0),coalesce(substr(p.body,1,160),''),
+                a.ack,coalesce(p.id,0),c.draft,c.unread,
+                CASE WHEN c.waiting=0 THEN (SELECT generation FROM maintenance_account WHERE code=c.account) END
+            FROM page c LEFT JOIN as_pending p ON p.id=(
                 SELECT id FROM as_pending INDEXED BY as_waiting WHERE message IS NULL AND phone=c.phone AND account=c.account
                     AND stamp=c.last ORDER BY id DESC LIMIT 1)
             LEFT JOIN wa_pending_ack a ON a.pending=p.id AND p.outgoing=1
@@ -621,7 +679,8 @@ public static partial class Assistant
                 account=r.GetString(0),phone=r.GetString(1),waiting=r.GetInt32(2),last=r.GetString(3),
                 total=r.GetInt32(4),outgoingLast=r.GetBoolean(5),preview=r.GetString(6),
                 delivery=r.IsDBNull(7)?"":Workspace.DeliveryLabel("observed",r.GetInt32(7)),lastPendingId=r.GetInt32(8),hasDraft=r.GetBoolean(9),
-                unread=r.GetInt32(10)>0,unreadMessages=r.GetInt32(10)
+                unread=r.GetInt32(10)>0,unreadMessages=r.GetInt32(10),
+                directoryOnly=r.GetInt32(2)==0,directoryGeneration=r.IsDBNull(11)?(long?)null:r.GetInt64(11)
             },args.Text("account",30),args.Text("query"),args.Int("offset"),args.Flag("unreadOnly"),args.Flag("draftOnly"));
         return new {rows,total=rows.FirstOrDefault()?.total??0};
     }
@@ -745,14 +804,18 @@ public static partial class Assistant
             SELECT max(id) FROM as_pending INDEXED BY as_waiting
             WHERE account=$p0 AND phone=$p1 AND message IS NULL
             """,values[0],values[1]):0;
-        long linkedThread=exact&&last>0&&latestPendingId==0?LinkedThread(sql,last,args.Text("account"),args.Text("phone")):0;
-        bool deleted=exact && Maintenance.IsDeleted(sql,args.Text("account"));
-        var composer=latestPendingId>0?Workspace.WaitingComposer(sql,args.Text("account"),args.Text("phone"),deleted):null;
+        string account=args.Text("account"),phone=args.Text("phone");
+        bool directoryOnly=exact&&!all&&latestPendingId==0&&Workspace.HasDirectory(sql,account,phone);
+        long linkedThread=exact&&!all&&latestPendingId==0&&!directoryOnly?
+            (last>0?LinkedThread(sql,last,account,phone):Workspace.DirectoryThread(sql,account,phone,args.Int("directoryGeneration",-1))):0;
+        bool deleted=exact && Maintenance.IsDeleted(sql,account);
+        long replyHead=latestPendingId>0?Workspace.WaitingHead(sql,account,phone):0;
+        var composer=latestPendingId>0||directoryOnly?Workspace.WaitingComposer(sql,account,phone,deleted):null;
         bool unread=latestPendingId>0 && sql.Id("""
             SELECT 1 FROM as_pending p INDEXED BY as_waiting JOIN wa_waiting_unread u ON u.pending=p.id
             WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL LIMIT 1
             """,values[0],values[1])!=0;
-        return new {rows,total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,composer,unread,deleted};
+        return new {rows,total=sql.Id("SELECT count(*)"+filter,values),linkedThread,latestPendingId,replyHead,directoryOnly,composer,unread,deleted};
     }
 
     internal static long LinkedThread(ModuleDb sql,int last,string account,string phone)=>sql.Id($"""

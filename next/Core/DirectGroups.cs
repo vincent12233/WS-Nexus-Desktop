@@ -8,7 +8,6 @@ internal sealed partial class DirectClient
     // discards buffered packets after unwatch or a connection change.
     sealed record Selection(string Connection,Dictionary<string,string> Tokens,bool Members,bool Events,bool SendFiles);
     volatile Selection? selection;
-    internal bool PacketsReady=>inbox.Reader.TryPeek(out _);
 
     // A disconnect can race a scheduled refresh. Each new connection
     // requests its own directory and never inherits an earlier watch.

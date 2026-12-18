@@ -71,6 +71,48 @@ public static class MaintenanceChecks
           AND EXISTS (SELECT 1 FROM wa_fill_source WHERE pending=12 AND generation=1 AND auto_fill=$p0)
         """,!portable)==1;
 
+    static void AddDirectory(SqliteConnection db)
+    {
+        const string account="D",phone="+12025550100";
+        Run(db,"account",new {code=account,role="assistant",operation="bind",binding="目录助理",scope="all",transport="device"});
+        using var tx=db.BeginTransaction();
+        var sql=new ModuleDb(db,tx);
+        sql.Exec("""
+            INSERT INTO wa_identity(account,generation,phone,session,port,stamp)
+                VALUES('D',1,'+12025550199','device',0,'2026-01-01');
+            INSERT INTO as_auth(account,archive) VALUES('D',1);
+            INSERT INTO ws_customer(name,phone,city,job,years,group_name,created_day)
+                VALUES('已匹配','+12025550101','','','','','2025-01-01');
+            """);
+        // A prior WAHA cursor for the same peer must not hide the empty direct chat.
+        AddProgress(sql,account);
+        Ensure(Workspace.SavePrivateDirectory(sql,account,1,[(phone,1710000002L),("+12025550101",1710000003L)]) &&
+            Workspace.HasDirectory(sql,account,phone),"已有同步游标时也能保存同号空会话");
+        Workspace.WaitingDraft(sql,JsonSerializer.SerializeToElement(new {
+            account,phone,generation=1,expectedDraft="",expectedFile="",text="目录草稿"
+        }));
+        sql.Exec("""
+            INSERT INTO wa_waiting_delivery(operation,account,peer,generation,digest,phase)
+                VALUES('directory-op',$p0,$p1,1,'directory-digest','sending')
+            """,account,phone);
+        tx.Commit();
+    }
+
+    static bool DirectoryRestored(ModuleDb sql) => sql.Id("SELECT count(*) FROM wa_sync")==2 && sql.Id("""
+        SELECT count(*) FROM wa_sync w JOIN wa_waiting_draft d USING(account,generation)
+        JOIN wa_waiting_delivery r USING(account,generation,peer)
+        WHERE w.account='D' AND w.generation=1 AND w.phone='directory:'||d.peer AND d.peer='+12025550100'
+          AND w.edge='device:directory' AND w.newest=1710000002 AND w.full_at=0 AND d.body='目录草稿'
+          AND r.operation='directory-op' AND r.digest='directory-digest' AND r.phase='unknown'
+          AND NOT EXISTS(SELECT 1 FROM as_pending WHERE account='D')
+        """)==1 && sql.Id("""
+        SELECT count(*) FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
+        JOIN ws_recency x ON x.thread=t.id JOIN wa_sync w ON w.account=t.account AND w.phone='directory:'||c.phone
+        WHERE t.account='D' AND c.phone='+12025550101' AND t.last_message IS NULL AND x.message=0
+          AND w.generation=1 AND w.edge='device:thread:'||t.id AND w.full_at=0
+          AND x.stamp=datetime(1710000003,'unixepoch','localtime')
+        """)==1;
+
     static void AddSeat(SqliteConnection db)
     {
         Run(db,"account",new {code="V7",role="vip",operation="bind",binding="测试席位",scope="all",transport="waha"});
@@ -472,6 +514,7 @@ public static class MaintenanceChecks
             AddIdentity(view,"encrypted-marker-verify");
             AddProgress(view,"encrypted-marker-verify");
             AddWaiting(view,"encrypted-marker-verify");
+            AddDirectory(source);
             AddSeat(source);
             static bool Isolated(ModuleDb db)=>db.Id("""
                 SELECT (SELECT count(*) FROM maintenance_account WHERE enabled<>0 OR scope<>'none')+
@@ -479,13 +522,14 @@ public static class MaintenanceChecks
                     (SELECT count(*) FROM auto_batch WHERE folder<>'' OR digest GLOB 'path/*')+(SELECT count(*) FROM auto_file)+
                     (SELECT background FROM auto_config)+(SELECT count(*) FROM as_auth WHERE archive+model+media<>0)+
                     (SELECT count(*) FROM as_request WHERE status='待接入')+(SELECT count(*) FROM wa_identity)+
-                    (SELECT count(*) FROM wa_sync)+(SELECT count(*) FROM wa_delivery WHERE phase='sending')
+                    (SELECT count(*) FROM wa_sync WHERE full_at<>0 OR phone NOT GLOB 'directory:+*')+
+                    (SELECT count(*) FROM wa_delivery WHERE phase='sending')
                 """)==0 && SeatRestored(db) && WaitingRestored(db,portable:true);
             var package=Run(source,"export",new{password});
             Ensure(!Isolated(view) && view.Id("SELECT count(*) FROM auto_file")==1 &&
-                view.Id("SELECT count(*) FROM wa_identity")==1 && view.Id("SELECT count(*) FROM wa_sync")==1 &&
+                view.Id("SELECT count(*) FROM wa_identity")==2 && view.Id("SELECT count(*) FROM wa_sync WHERE full_at=1710000001")==2 &&
                 view.Id("SELECT count(*) FROM seat_delivery WHERE phase='sending'")==1 &&
-                view.Id("SELECT count(*) FROM wa_waiting_delivery WHERE phase='sending'")==1 &&
+                view.Id("SELECT count(*) FROM wa_waiting_delivery WHERE phase='sending'")==2 &&
                 view.Id("SELECT auto_fill FROM wa_fill_source WHERE pending=12")==1 &&
                 view.Id("SELECT full_at FROM seat_link WHERE edge='old-edge'")==1710000001,
                 "导出不改变原库授权、设备归属、接收目录和同步进度");
@@ -497,6 +541,7 @@ public static class MaintenanceChecks
                 var exported=new ModuleDb(check);
                 Ensure(Isolated(exported) && exported.Id("SELECT count(*) FROM maintenance_local WHERE folder='' AND verifier IS NULL AND salt IS NULL")==1 &&
                     exported.Id("SELECT minutes FROM maintenance_state")==0,"换机包不附带目录、后台、接收授权或维护密码校验值");
+                Ensure(DirectoryRestored(exported),"换机包保留空会话时间、草稿和未确认发送");
                 // Simulate an earlier package with active receiving permissions. Import must enforce the same boundary.
                 exported.Exec("""
                     UPDATE maintenance_local SET folder='other-device';
@@ -508,11 +553,12 @@ public static class MaintenanceChecks
                     UPDATE as_request SET status='待接入';
                     UPDATE seat_link SET edge='other-device',full_at=1710000001;
                     UPDATE seat_delivery SET phase='sending' WHERE operation='pending';
-                    UPDATE wa_waiting_delivery SET phase='sending' WHERE operation='waiting-op';
+                    UPDATE wa_waiting_delivery SET phase='sending' WHERE operation IN ('waiting-op','directory-op');
                     UPDATE wa_fill_source SET auto_fill=1 WHERE pending=12;
                     """);
                 AddIdentity(exported,"encrypted-marker-verify");
                 AddProgress(exported,"encrypted-marker-verify");
+                AddProgress(exported,"D");
             }
             bytes=File.ReadAllBytes(copy);
             data=Convert.ToBase64String(bytes);
@@ -535,6 +581,7 @@ public static class MaintenanceChecks
                 new ModuleDb(target).Id("SELECT count(*) FROM ws_account WHERE code='encrypted-marker-verify'")==1,
                 "换机还原保留目标身份");
             Ensure(Isolated(new ModuleDb(target)),"导入时再次拒绝旧包中携带的权限与接收目录");
+            Ensure(DirectoryRestored(new ModuleDb(target)),"换机还原重建已匹配空会话的时间并保留待关联草稿");
             var first=new Maintenance.FirstRestore();
             var path=Path.Combine(folder.FullName,"first.db");
             JsonElement Receive(object args)=>JsonSerializer.SerializeToElement(first.Run(path,JsonSerializer.SerializeToElement(args)));
@@ -544,7 +591,11 @@ public static class MaintenanceChecks
             var preview=Receive(new{op="preview",digest,password});
             Receive(new{op="create",confirm=true,password=targetKey,preview=preview.Text("preview")});
             using (var created=DesktopSession.Connect(path,targetKey,false))
-                Ensure(Isolated(new ModuleDb(created)),"从换机包创建也需重新核对设备归属");
+            {
+                var initialized=new ModuleDb(created);
+                Ensure(Isolated(initialized),"从换机包创建也需重新核对设备归属");
+                Ensure(DirectoryRestored(initialized),"从换机包创建保留空会话、草稿和防重记录");
+            }
             var current=Run(target,"backups");
             Ensure(current.GetProperty("folder").GetString()=="" && current.GetProperty("protectedReset").GetBoolean(),
                 "换机包不改变本机备份目录和独立密码");

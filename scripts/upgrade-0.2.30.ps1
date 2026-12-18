@@ -1,13 +1,15 @@
 #requires -Version 7.4
 # Install only. No draft, publication, credentials or signing key.
 [CmdletBinding()]
-param([string]$PreviousCheckout)
+param(
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit,
+    [string]$PreviousCheckout
+)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot/install-verified.ps1"
 . "$PSScriptRoot/windows-release-tools.ps1"
 
-$commit = 'e15a0914b6f7d69758fe4039905ed11e32cdcd7f'
 $api = 'https://api.github.com/repos/vincent12233/WS-Nexus-Desktop'
 $tag = 'v0.2.30'
 $stem = 'WS-Nexus-0.2.30-Windows-x64'

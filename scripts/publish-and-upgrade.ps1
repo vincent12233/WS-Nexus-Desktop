@@ -32,7 +32,7 @@ try {
     }
     try {
         $state = Test-VerifiedUpgrade
-        if ($state -eq 'Ready') { Write-Host '已找到原版 0.2.29。正式发布后将备份、安装并核对资料库。' }
+        if ($state -eq 'Ready') { Write-Host '已核实本机 0.2.29。正式发布后将备份、安装并核对资料库。' }
     } catch {
         Write-Warning "本机尚不具备自动升级条件，签名发布可继续。$($_.Exception.Message)"
     }
@@ -47,7 +47,7 @@ try {
         Write-Host '正在校验签名和打包工具。缺少的工具将下载到临时目录。'
         $temp = [IO.Directory]::CreateTempSubdirectory('ws-nexus-release-').FullName
         $tools = Get-PublishTools $temp
-        Write-Host '正在签名、打包和验收。请等检查窗口自行关闭。通过后将提交正式发布请求。'
+        Write-Host '将下载构建包，校验通过后签名、打包和验收。通过后将提交正式发布请求。'
         & "$PSScriptRoot/release-windows.ps1" -ArtifactId $ArtifactId @tools -Publish -Result $result
         if (!$result.DraftId -or !$result.Assets) { throw '未确认发布请求。请核对 GitHub 草稿与工作流。' }
         for ($attempt=0; $attempt -lt 40; $attempt++) {

@@ -1,4 +1,6 @@
 #requires -Version 7.4
+. "$PSScriptRoot/release-download.ps1"
+
 # Resolve tools for one signing run. Downloads have fixed versions and SHA-256;
 # they live under the user's temporary folder. No change to PATH or Windows.
 function Get-PinnedDownload([string]$Uri,[string]$File,[string]$Hash) {
@@ -118,7 +120,9 @@ function Get-VerifiedReleaseFiles($Release, [string]$LocalAssets, [string]$Desti
             $copied = $true
             break
         }
-        if (!$copied) { Get-PinnedDownload $url $file $hash }
+        if (!$copied) {
+            Save-ReleaseDownload -Uri $url -File $file -Size $items[0].size -Digest $items[0].digest
+        }
         if ($name -ceq "$stem-Setup.exe") { $setupHash = $hash }
     }
     return $setupHash

@@ -65,6 +65,7 @@ jobs:
         run: bash scripts/macos-package.sh
       - run: npm --prefix next/ui test
       - if: inputs.signpath == false
+        id: build_archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Build-${{ runner.os }}-${{ runner.arch }}
@@ -74,6 +75,23 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+      - name: Verify the signing workstation download on Windows
+        if: inputs.signpath == false && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_ID: ${{ steps.build_archive.outputs.artifact-id }}
+        run: |
+          . ./scripts/release-download.ps1
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARCHIVE_ID"
+          $item = Invoke-RestMethod $uri -Headers $headers -MaximumRetryCount 2
+          if ($item.workflow_run.id -ne $env:GITHUB_RUN_ID -or $item.workflow_run.head_sha -cne $env:GITHUB_SHA) {
+            throw 'Unexpected artifact origin'
+          }
+          Save-ReleaseDownload -Uri "$uri/zip" -Headers $headers -File "$env:RUNNER_TEMP/verify-release-download.zip" `
+            -Size $item.size_in_bytes -Digest $item.digest
 
       - if: inputs.signpath && runner.os == 'Windows'
         id: prepare

@@ -118,4 +118,5 @@ try {
     $certificate.Dispose()
     $key.Dispose()
 }
+& "$PSScriptRoot/check-release-download.ps1"
 Write-Host "正式版发布规则检查通过，源码版本 $version。"

@@ -12,6 +12,7 @@ param(
 . "$PSScriptRoot/stable-release.ps1"
 if (!$IsWindows) { throw '需要 Windows 发布电脑。' }
 . "$PSScriptRoot/windows-installer.ps1"
+. "$PSScriptRoot/release-download.ps1"
 if (!$SignTool) {
     $sdk = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
     if ($sdk) {
@@ -29,6 +30,7 @@ Push-Location "$PSScriptRoot/.."
 try {
     if ((git status --porcelain) -or (git branch --show-current) -cne 'main') { throw '请使用干净的 main 工作目录。' }
     $commit = git rev-parse HEAD
+    Write-Host '正在核对 GitHub 登录、main 和构建归档。'
     $token = $env:GH_TOKEN
     if (!$token) {
         $account = "protocol=https`nhost=github.com`nusername=vincent12233`n`n" | git credential fill | ConvertFrom-StringData
@@ -38,6 +40,12 @@ try {
     $headers = @{ Authorization = "Bearer $token" }
     $plan = Get-ReleasePlan $commit
     $version = $plan.tag_name.Substring(1)
+    if ($Publish) {
+        $drafts = Invoke-RestMethod "$api/releases?per_page=100" -Headers $headers
+        if ($drafts | Where-Object { $_.tag_name -ceq $plan.tag_name }) {
+            throw '该版本已有草稿或正式版，请核对发布状态，勿重复提交。'
+        }
+    }
     $stem = "WS-Nexus-$version-Windows-x64"
     $expectedArtifact = Get-ReleaseArtifactName $version
     $localSigning = $expectedArtifact -ceq 'Build-Windows-X64'
@@ -60,7 +68,8 @@ try {
     $output = (New-Item -Type Directory "$work/assets").FullName
     $setup = "$output/$stem-Setup.exe"
     $zip = "$output/$stem.zip"
-    Invoke-WebRequest "$api/actions/artifacts/$ArtifactId/zip" -Headers $headers -OutFile "$work/build.zip"
+    Save-ReleaseDownload -Uri "$api/actions/artifacts/$ArtifactId/zip" -Headers $headers -File "$work/build.zip" `
+        -Size $artifact.size_in_bytes -Digest $artifact.digest
     if ("sha256:$((Get-FileHash "$work/build.zip").Hash)" -ne $artifact.digest) { throw '构建归档摘要错误。' }
     $archive = [IO.Compression.ZipFile]::OpenRead("$work/build.zip")
     try {
@@ -77,6 +86,7 @@ try {
         }
     } finally { $archive.Dispose() }
     if ($localSigning) {
+        Write-Host '正在检查 NSIS 3.13 和应用文件。'
         $MakeNsis = Get-ReleaseNSIS $MakeNsis $work
         & $Python -X utf8 next/tests/windows_package.py "$work/input.zip"
         $payload = "$work/app"
@@ -118,6 +128,7 @@ try {
         "$((Get-FileHash $file).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"
     }
     [IO.File]::WriteAllText("$output/SHA256SUMS.txt", ($sums -join "`n") + "`n")
+    Write-Host '正在进行 Windows 安装、启动和回退检查。请等验收窗口自行关闭。'
     & ./scripts/check-windows-install.ps1 "$work/expanded"
     Write-Host "正式安装文件 $output"
     if (!$Publish) { return }
@@ -132,6 +143,7 @@ try {
     foreach ($file in (Get-Item $setup,$zip,"$output/SHA256SUMS.txt")) {
         $url = "https://uploads.github.com/repos/$repo/releases/$($draft.id)/assets?name=$($file.Name)"
         $mime = switch ($file.Extension) { '.zip' {'application/zip'} '.txt' {'text/plain'} '.exe' {'application/octet-stream'} }
+        Write-Host "上传草稿附件 $($file.Name)，共 $($file.Length) 字节。"
         $asset = Invoke-RestMethod $url -Headers $headers -Method Post -ContentType $mime -InFile $file.FullName
         if ($asset.digest -ne "sha256:$((Get-FileHash $file.FullName).Hash)") { throw '上传摘要不符。' }
     }
@@ -139,7 +151,8 @@ try {
     $proof = Get-ReleaseProof $plan $draft
     foreach ($asset in $draft.assets) {
         $copy = "$work/download-$($asset.name)"
-        Invoke-WebRequest "$api/releases/assets/$($asset.id)" -Headers ($headers + @{Accept='application/octet-stream'}) -OutFile $copy
+        Save-ReleaseDownload -Uri "$api/releases/assets/$($asset.id)" -Headers ($headers + @{Accept='application/octet-stream'}) `
+            -File $copy -Size $asset.size -Digest $asset.digest
         if ("sha256:$((Get-FileHash $copy).Hash)" -ne $asset.digest -or
             (Get-FileHash $copy).Hash -ne (Get-FileHash "$output/$($asset.name)").Hash) { throw '下载校验失败。' }
     }

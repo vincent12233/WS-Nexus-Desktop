@@ -1,11 +1,10 @@
-name: Verify Windows 0.2.29 runtime
+name: Verify published Windows 0.2.29 installer
 on:
   push:
     branches: [qa/windows-029-c0a9944]
     paths:
       - .github/workflows/windows-029-verification.yml
 permissions:
-  actions: read
   contents: read
 jobs:
   runtime:
@@ -18,36 +17,29 @@ jobs:
         with:
           ref: c0a994401d376fc5ebf6b69da3ab8a0a829043d0
           persist-credentials: false
-      - name: Verify the pinned main build and SHA-256
+      - name: Download the three public release assets and match pinned SHA-256 hashes
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $api = "https://api.github.com/repos/vincent12233/WS-Nexus-Desktop/actions"
-          $artifact = Invoke-RestMethod "$api/artifacts/17207196096" -Headers $headers
-          $run = Invoke-RestMethod "$api/runs/50253163151" -Headers $headers
-          $digest = "d1221a0fe75c3bab29a50d56ad719268a28fb0e3b70df1aaf9d5327027cd3054"
-          if ($artifact.workflow_run.id -ne $run.id -or $artifact.name -cne 'Build-Windows-X64' -or
-              $artifact.digest -cne "sha256:$digest" -or $artifact.expired -or $run.head_branch -cne 'main' -or
-              $run.path -cne '.github/workflows/packages.yml' -or $run.event -cne 'workflow_dispatch' -or
-              $run.head_sha -cne $env:SOURCE -or (git rev-parse HEAD) -cne $env:SOURCE -or
-              $run.conclusion -cne 'success') { throw 'Build provenance mismatch' }
+          if ((git rev-parse HEAD) -cne $env:SOURCE) { throw 'Checkout mismatch' }
           $qa = (New-Item -Type Directory "$env:RUNNER_TEMP/wsqa").FullName
           "QA=$qa" >> $env:GITHUB_ENV
-          Invoke-WebRequest "$api/artifacts/17207196096/zip" -Headers $headers -OutFile "$qa/build.zip"
-          if ((Get-FileHash "$qa/build.zip").Hash -ne $digest) { throw 'Build SHA-256 mismatch' }
-          $archive = [IO.Compression.ZipFile]::OpenRead("$qa/build.zip")
-          try {
-            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne "WS-Nexus-0.2.29-Windows-x64.zip") { throw "Unexpected ZIP" }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.Entries[0], "$qa/check.zip")
-          } finally { $archive.Dispose() }
+          $url = 'https://github.com/vincent12233/WS-Nexus-Desktop/releases/download/v0.2.29'
+          $files = @{
+            'WS-Nexus-0.2.29-Windows-x64-Setup.exe' = '35a12f18be61b9d1e9f3b733083d37f53b6329005d0845786f136a70fb2130fe'
+            'WS-Nexus-0.2.29-Windows-x64.zip' = '4e86d05d8b583ede21c76c3c306a9ae35986406899e551b60f3a9eedf34138f2'
+            'SHA256SUMS.txt' = 'cbda9f7cf285ea063cb541d08d3a3e1f3a70e03774064e5423be90aaf1092706'
+          }
+          foreach ($name in $files.Keys) {
+            Invoke-WebRequest "$url/$name" -OutFile "$qa/$name" -MaximumRetryCount 2
+            if ((Get-FileHash "$qa/$name").Hash -ne $files[$name]) { throw "Hash mismatch $name" }
+          }
+          Write-Host '::notice::All three public release SHA-256 digests matched.'
       - name: Validate and unpack the exact Windows x64 ZIP
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python -X utf8 next/tests/windows_package.py "$env:QA/check.zip"
-          [IO.Compression.ZipFile]::ExtractToDirectory("$env:QA/check.zip","$env:QA/app")
+          python -X utf8 next/tests/windows_package.py "$env:QA/WS-Nexus-0.2.29-Windows-x64.zip"
+          [IO.Compression.ZipFile]::ExtractToDirectory("$env:QA/WS-Nexus-0.2.29-Windows-x64.zip","$env:QA/app")
           Write-Host "::notice::Build $([Environment]::OSVersion.Version) interactive $([Environment]::UserInteractive)"
       - name: Run NSIS setup, verify the installed app and Start menu, then uninstall on the test VM
         shell: pwsh
@@ -62,13 +54,19 @@ jobs:
               $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'WS Nexus.lnk'
               $reg = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/WSNexus-Next'
               if ((Test-Path $root) -or (Test-Path $link) -or (Test-Path $reg)) { throw 'VM is not clean' }
-              $phase = 'build NSIS'
+              $phase = 'Verify the published signatures'
               . ./scripts/signpath/verify.ps1
               . ./scripts/windows-installer.ps1
-              $compiler = Get-ReleaseNSIS '' $env:QA
+              . ./scripts/stable-release.ps1
               $app = "$env:QA/app"
-              $exe = "$env:QA/Setup.exe"
-              New-WindowsSetup $compiler $app $exe '0.2.29' $env:SOURCE
+              $exe = "$env:QA/WS-Nexus-0.2.29-Windows-x64-Setup.exe"
+              $signed = @($exe) + @($projectBinaries | ForEach-Object { Join-Path $app $_ })
+              foreach ($file in $signed) {
+                  Assert-ProjectMetadata $file "0.2.29+$env:SOURCE"
+                  Assert-LocalReleaseSigner (Get-AuthenticodeSignature -LiteralPath $file) $pin
+              }
+              if ((Get-FileHash "$app/Nexus.files.sha256").Hash -ne 'DD34DFD8325E987C7ABDD2B6118BB4AF9F86D0819F4482BE02AD9B252ADB7DB2') { throw 'Receipt mismatch' }
+              Write-Host "::notice::Matched project certificate and timestamp on $($signed.Count) files and the original installation manifest."
               Assert-InstallerPayload (Resolve-ReleaseTool '' '7z.exe' @("$env:ProgramFiles/7-Zip/7z.exe")) $exe $app $env:QA
               Write-Host "::notice::NSIS and ZIP payload match"
               # Only dispatch to a known button in this installer process's own dialog.
@@ -98,13 +96,13 @@ jobs:
                       GetWindowText(h, text, 128);
                       if (text.ToString() != title) return true;
                       // Windows permits closing an MB_OK message box with its title bar.
-                  // The caller has first checked the resulting shortcut and registration.
-                  if (id == 1) {
-                      if (GetDlgItem(h, 6) != IntPtr.Zero || GetDlgItem(h, 7) != IntPtr.Zero) return true;
-                      sent = PostMessageW(h, 0x10, IntPtr.Zero, IntPtr.Zero);
-                      return !sent;
-                  }
-                  var button = GetDlgItem(h, id);
+                      // The caller has first checked the resulting shortcut and registration.
+                      if (id == 1) {
+                          if (GetDlgItem(h, 6) != IntPtr.Zero || GetDlgItem(h, 7) != IntPtr.Zero) return true;
+                          sent = PostMessageW(h, 0x10, IntPtr.Zero, IntPtr.Zero);
+                          return !sent;
+                      }
+                      var button = GetDlgItem(h, id);
                       if (button == IntPtr.Zero || !IsWindowEnabled(button)) return true;
                       sent = PostMessageW(h, 0x111, (IntPtr)id, button);
                       return !sent;

@@ -1,0 +1,64 @@
+name: Verify Windows 0.2.29 runtime
+on:
+  push:
+    branches: [qa/windows-029-c0a9944]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  runtime:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    env:
+      SOURCE: c0a994401d376fc5ebf6b69da3ab8a0a829043d0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c0a994401d376fc5ebf6b69da3ab8a0a829043d0
+          persist-credentials: false
+      - name: Verify the pinned main build and SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $api = "https://api.github.com/repos/vincent12233/WS-Nexus-Desktop/actions"
+          $artifact = Invoke-RestMethod "$api/artifacts/17207196096" -Headers $headers
+          $run = Invoke-RestMethod "$api/runs/50253163151" -Headers $headers
+          $digest = "d1221a0fe75c3bab29a50d56ad719268a28fb0e3b70df1aaf9d5327027cd3054"
+          if ($artifact.workflow_run.id -ne $run.id -or $artifact.name -cne 'Build-Windows-X64' -or
+              $artifact.digest -cne "sha256:$digest" -or $artifact.expired -or $run.head_branch -cne 'main' -or
+              $run.path -cne '.github/workflows/packages.yml' -or $run.event -cne 'workflow_dispatch' -or
+              $run.head_sha -cne $env:SOURCE -or (git rev-parse HEAD) -cne $env:SOURCE -or
+              $run.conclusion -cne 'success') { throw 'Build provenance mismatch' }
+          $qa = (New-Item -Type Directory "$env:RUNNER_TEMP/wsqa").FullName
+          "QA=$qa" >> $env:GITHUB_ENV
+          Invoke-WebRequest "$api/artifacts/17207196096/zip" -Headers $headers -OutFile "$qa/build.zip"
+          if ((Get-FileHash "$qa/build.zip").Hash -ne $digest) { throw 'Build SHA-256 mismatch' }
+          $archive = [IO.Compression.ZipFile]::OpenRead("$qa/build.zip")
+          try {
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne "WS-Nexus-0.2.29-Windows-x64.zip") { throw "Unexpected ZIP" }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.Entries[0], "$qa/check.zip")
+          } finally { $archive.Dispose() }
+      - name: Validate and unpack the exact Windows x64 ZIP
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -X utf8 next/tests/windows_package.py "$env:QA/check.zip"
+          [IO.Compression.ZipFile]::ExtractToDirectory("$env:QA/check.zip","$env:QA/app")
+          Write-Host "::notice::Build $([Environment]::OSVersion.Version) interactive $([Environment]::UserInteractive)"
+      - name: Launch the app, open the demo, exercise SQLCipher backup and restore
+        shell: pwsh
+        run: |
+          $id = [DateTime]::UtcNow.Ticks.ToString()
+          $q = @{ WSNEXUS_QA_ONLY='1'; WSNEXUS_CHECK_ID=$id; WSNEXUS_INSTALL_PROBE=$id; TEMP=$env:QA; TMP=$env:QA }
+          $p = Start-Process "$env:QA/app/Nexus.Windows.exe" -ArgumentList '--check-startup' -WorkingDirectory "$env:QA/app" -Environment $q -PassThru
+          if (!$p.WaitForExit(150000)) { Write-Host "::error::Startup timed out"; throw 'Timeout' }
+          $report = "$env:QA/WS-Nexus-probe-$id.json"
+          if (!(Test-Path $report)) { Write-Host "::error::No probe report, exit $($p.ExitCode)"; throw 'No report' }
+          $r = Get-Content $report -Raw | ConvertFrom-Json
+          Write-Host "::notice::App $($r.version) WebView2 $($r.webView) schema $($r.schema) exit $($p.ExitCode) $($r.launchError)"
+          if ($p.ExitCode -ne 0 -or $r.code -ne 0 -or $r.schema -ne 12 -or $r.version -cne '0.2.29.0' -or !$r.webView) { throw 'Startup failed' }
+      - name: Check installed copies, real shortcuts, damage detection, switch and rollback
+        shell: pwsh
+        run: ./scripts/check-windows-install.ps1 "$env:QA/app"

@@ -74,6 +74,7 @@ internal sealed class WebChatPane
                 if(expired.Contains(site)) { Remove(site,"closed"); continue; }
                 try
                 {
+                    if(site.StartupExpired(Environment.TickCount64)) { Failed(site); continue; }
                     if(site.Loaded && site.Page.CoreWebView2 is { IsSuspended:true } core)core.Resume();
                     if(site.Loaded)Inspect(site);
                 }
@@ -268,6 +269,7 @@ internal sealed class WebChatPane
                 _=report(site.View,"ready");
                 Inspect(site);
             };
+            site.BeginNavigation(Environment.TickCount64);
             core.Navigate(WebChatPolicy.Home);
         }
         catch(Exception) { Failed(site); }

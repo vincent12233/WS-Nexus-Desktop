@@ -95,7 +95,8 @@ function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,
       {match.status==='matched'?<>
         <h2>{match.name}</h2>
         {translation&&(match.threadId?<button class="btn primary" onClick={()=>translate(match)}>翻译最近采集的文字</button>:<p>该账号还没有已关联的聊天记录。</p>)}
-        <dl>{[['城市',match.city],['职业',match.job],['投资年限',match.years]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'未填写'}</dd></div>)}</dl>
+        <dl>{[match.channel&&['渠道',match.channel],match.groupName&&['来源群',match.groupName],
+          ['城市',match.city],['职业',match.job],['投资年限',match.years]].filter(Boolean).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'未填写'}</dd></div>)}</dl>
         <button class="link" onClick={()=>go('customers',{customerId:match.customerId})}>查看客户资料<ArrowRight/></button>
         {!!match.threadId&&<button class="btn" onClick={()=>openChat(match.threadId,true)}>打开已关联会话</button>}
       </>:match.status==='waiting'?<>
@@ -334,7 +335,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
         <div ref={host} class="wa-viewport" data-state={state}>
           {!ready&&<div class="wa-start">
             <div class="wa-emblem"><Monitor/><Messages/></div>
-            <h2>{!data?'正在读取账号…':!row?'登录 WhatsApp':failure?'网页连接中断':state==='reconnecting'?'正在重新连接…':state==='loading'?'正在打开 WhatsApp…':state==='slow'?'网页加载时间较长':'网页已关闭'}</h2>
+            <h2>{!data?'正在读取账号…':!row?'登录 WhatsApp':failure?'网页连接中断':state==='waiting'?'网络恢复后将自动重连':state==='reconnecting'?'正在重新连接…':state==='loading'?'正在打开 WhatsApp…':state==='slow'?'网页加载时间较长':'网页已关闭'}</h2>
             {error&&<p role="alert">{error}</p>}
             {data&&!row&&<>
               <button class="btn primary" onClick={()=>dialog('add')}><Monitor/>添加账号</button>

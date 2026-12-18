@@ -42,6 +42,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const [sendFiles,setSendFiles]=useState(false)
   const [media,setMedia]=useState(false)
   const [portraits,setPortraits]=useState(true)
+  const [profileNames,setProfileNames]=useState(fromChat)
   const canCollect=!seat&&background&&media
   const [suggestFill,setSuggestFill]=useState(!seat)
   const [fillWhenLinked,setFillWhenLinked]=useState(fromChat)
@@ -193,7 +194,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     const job=op.current
     if(!job||!confirm)return
     show({...progress,phase:'syncing'})
-    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,resume:canResume&&resume,...(canCollect?{portraits}:{}),
+    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,profileNames:!seat&&background&&profileNames,resume:canResume&&resume,...(canCollect?{portraits}:{}),
       liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,sendFiles:seat&&send&&sendFiles})
   }
   function reset(transport=config.transport){
@@ -282,6 +283,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
             {[5,15,30].map(n=><option key={n} value={n}>每 {n} 分钟检查一次</option>)}
           </select></label>
         </>}
+        {!seat&&background&&<label><input type="checkbox" checked={profileNames} onChange={e=>{setProfileNames(e.currentTarget.checked);approve(false)}}/> 用 WhatsApp 显示名补齐仅有号码的客户姓名</label>}
         {canCollect&&<div>
           <label><input type="checkbox" checked={portraits} onChange={e=>{setPortraits(e.currentTarget.checked);approve(false)}}/> 自动采集会话头像</label>
           <p class="mt-hint">仅采集接收范围内可见的头像。{!direct&&'仅使用本机 WAHA 返回的内嵌图片。'}待关联头像随会话保存，不单独建档。匹配客户后只补空头像。停止采集后保留已保存的图片。</p>
@@ -301,7 +303,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           <br/><span class="mt-hint">待关联号码匹配到客户中心后，用本次授权的明确问答补充空白项。已有值、锁定项和冲突不改。可在补档批次中撤销。</span>
         </label>}
         {simple?<p class="mt-hint">锁定后可继续接收。停止连接或选择「断开并锁定」会取消自动恢复。</p>:<p class="mt-hint">{!seat&&!known&&<>{!direct&&!single?'包括已归档和未读私聊。':''}待关联号码也能授权回复。</>}{background?'锁定后继续接收。选择「断开并锁定」、撤销授权或完全退出应用后停止接收。':interval>0?'关闭窗口后停止定时接收。':''}{send?'锁定会取消发送授权。':seat?'不会发送消息。':'仅接收。可在私聊中点击「在线发送」另行授权。'}</p>}
-        <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
+        <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{!seat&&background&&profileNames?'，用 WhatsApp 显示名补齐仅有号码的客户姓名':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>
           <button class="btn primary" disabled={!confirm||invalidPeer(progress.phone)} onClick={start}>{seat?'读取群目录':'开始接收'}</button>
@@ -355,6 +357,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
 }
 
 const historyStatus={
+  scheduled:'上次历史请求未完成，满 15 分钟后会自动补收一次。等待期间可继续聊天。',
   recent:'最近 15 分钟内已请求过手机历史，未重复请求',requested:'已请求手机历史',accepted:'手机已接受，等待返回',received:'收到手机历史批次',
   retrying:'正在重试历史接收',empty:'手机未返回可用私聊消息',expired:'历史请求已过期',declined:'手机拒绝了历史请求',
   unsupported:'手机不支持此历史请求','phone-offline':'手机离线，未能补收历史',timeout:'等待手机历史超时',
@@ -442,7 +445,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           <small>{direct?'设备直连':'WAHA'} · {r.account?scope+(r.sendFiles?' · 文字和附件均须确认':r.send?' · 逐条确认发送':' · 仅接收'):r.members?'群组和名册':'群组目录'}</small>
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
-          {personal&&!r.archiveWaiting&&historyStatus[r.historySync]&&<small class={r.canRetryArchive?'sync-issue':''} role="status">{historyStatus[r.historySync]}</small>}
+          {personal&&!r.archiveWaiting&&historyStatus[r.historySync]&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyStatus[r.historySync]}</small>}
           {!compact&&hint&&<small>{hint}</small>}
           {r.mediaIssues>0&&<small class="sync-issue" role="status">附件接收异常 {r.mediaIssues} 次，请在手机上核对。仅接收支持的格式，单件最多 8 MiB。</small>}
           {r.events&&<small>{eventState[r.eventStatus]||'等待事件'} · 已记录 {r.eventCount} · 待核对 {r.eventPending} · 中断 {r.eventInterruptions} 次</small>}
@@ -451,6 +454,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
         </div>
         <div class="device-id">
           <strong>{r.account?'新增 '+(r.added+(direct||waiting?0:r.linked+r.pending))+' 条':'已核对 '+(r.members?r.checkedGroups:r.discovered)+' 个群'}</strong>
+          {r.namesSaved>0&&<small>已补齐 {r.namesSaved} 位客户的显示名</small>}
           {r.role==='assistant'&&r.portraits&&<small>自动采集会话头像 · 已保存 {r.portraitsSaved} 张</small>}
           {personal&&(r.lastLive||r.lastHistory)?<>
             {r.lastLive&&<small>最近新消息　{r.lastLive}</small>}

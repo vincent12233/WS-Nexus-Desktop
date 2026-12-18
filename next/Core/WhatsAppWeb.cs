@@ -85,10 +85,11 @@ internal static class WhatsAppWeb
         }
         return sql.Rows("""
             SELECT c.name,c.city,c.job,c.years,coalesce(t.id,0),c.version,
-                EXISTS(SELECT 1 FROM crm_profile p WHERE p.customer=c.id AND p.avatar_data<>'')
+                coalesce(p.avatar_data,'')<>'',coalesce(p.channel,''),c.group_name
             FROM ws_customer c LEFT JOIN ws_thread t ON t.customer=c.id AND t.account=$p1
-            WHERE c.id=$p0
+            LEFT JOIN crm_profile p ON p.customer=c.id WHERE c.id=$p0
             """,r=>new {status="matched",customerId=customer,name=r.GetString(0),city=r.GetString(1),
-                job=r.GetString(2),years=r.GetString(3),threadId=r.GetInt32(4),version=r.GetInt32(5),hasPhoto=r.GetBoolean(6)},customer,account).Single();
+                job=r.GetString(2),years=r.GetString(3),threadId=r.GetInt32(4),version=r.GetInt32(5),hasPhoto=r.GetBoolean(6),
+                channel=r.GetString(7),groupName=r.GetString(8)},customer,account).Single();
     }
 }

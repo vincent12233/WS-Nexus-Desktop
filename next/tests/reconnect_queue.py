@@ -80,7 +80,41 @@ def check(call, runtime):
     call("device.stop", ticket=ticket)
 
 
+def disconnected_inbox(call, runtime):
+    from device_archive_limited import connect, progress
+    device, ticket, first = connect(call, runtime)
+    at = int(time()) - 60
+    live = dict(phone=CONTACT, key="LIVE", body="live", at=at, outgoing=False, notify=True)
+    history = dict(live, key="OLD", body="history", archived=True, at=at-10)
+    device.emit("burst", rows=[
+        dict(state="archive-ready"),
+        dict(state="private-directory", chats=[dict(phone=OTHER, at=at)]),
+        dict(state="private-text", **live),
+        dict(state="private-batch", texts=[history]),
+        dict(state="reconnecting"),
+        dict(state="private-text", **dict(live, key="STALE"))])
+    # Do not reconnect until the verified packets have actually reached disk.
+    row = wait(lambda: progress(call), lambda r: r["phase"] == "reconnecting" and r["added"] == 2)
+    assert row["liveReceived"] == row["historyReceived"] == row["directoryCount"] == 1
+    assert not call("send.available", account="A", peer=CONTACT)["available"]
+    assert call("workspace.snapshot")["customerCount"] == 0
+    assert call("workspace.snapshot")["directoryOnlyCount"] == 1
+    device.emit("online")
+    renewed = until(lambda: device.commands("sync-settings")[1:])[0]
+    assert renewed["connectionId"] != first["connectionId"]
+    device.emit("archive-ready")
+    device.emit("private-batch", texts=[history, live, dict(live, key="NEXT", body="next")])
+    row = wait(lambda: progress(call), lambda r: r["added"] == 3)
+    assert row["duplicate"] == 2 and row["historyReceived"] == 2 and row["liveReceived"] == 1
+    messages = call("assistant.pending", account="A", phone=CONTACT)
+    assert sorted(m["body"] for m in messages["rows"]) == ["history", "live", "next"]
+    assert not device.commands("send")
+    call("device.stop", ticket=ticket)
+
+
 if __name__ == "__main__":
+    with temporary_device(BURST) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:
+        disconnected_inbox(call, runtime)
     with temporary_device(BURST) as runtime, TemporaryDirectory() as home, workspace(home, create=True) as call:
         check(call, runtime)
     print("Direct reconnect queue, expired connections, excluded customer and same-second preview passed.")

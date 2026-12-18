@@ -66,17 +66,60 @@ def respond(device, command, **changes):
     device.emit("desktop-contact", **(reply | changes))
 
 
-def connect(call, runtime, portraits, ready=True):
+def connect(call, runtime, portraits, ready=True, profile_names=False, media=True):
     device = HistoryDevice(runtime).profile(SELF)
-    args = dict(scope="all", media=True)
+    args = dict(scope="all", media=media)
     ticket = call("device.probe", **grant(call), **args, me=SELF, consent=True)["ticket"]
     assert poll(call, ticket)["phase"] == "ready"
-    call("device.start", ticket=ticket, **args, background=True, confirm=True, portraits=portraits)
+    call("device.start", ticket=ticket, **args, background=True, confirm=True, portraits=portraits, profileNames=profile_names)
     until(lambda: device.commands("sync-settings"))
     if ready:
         device.emit("archive-ready")
     assert progress(call)["portraits"] == portraits
     return device, ticket
+
+
+def private_names(call, runtime):
+    bind(call, "A", "assistant")
+    call("assistant.authorize", account="A", archive=True, media=False)
+    device, ticket = connect(call, runtime, False, profile_names=True, media=False)
+    # Neither inbound nor outgoing private traffic can create customers.
+    device.private("新号码")
+    device.private("已回复", outgoing=True)
+    wait(lambda: call("assistant.pending", account="A", phone=CONTACT), lambda r: r["total"] == 2)
+    assert call("workspace.snapshot")["customerCount"] == 0
+    assert not device.commands("desktop-contact")
+
+    # CRM creates the customer independently. No further message or reconnect.
+    owner = call("customers.save", phone=CONTACT, name=CONTACT, channel="客户中心")
+    command = until(lambda: device.commands("desktop-contact"))[0]
+    assert command["phone"] == CONTACT and command["capture"] and command["publicName"]
+    assert not command["photo"] and not command["thumbnail"]
+    respond(device, command, thumbnail=False, publicName=True, data="", name="私人备注", pushname="公开昵称")
+    wait(lambda: progress(call), lambda r: r["namesSaved"] == 1)
+    linked = check_customer(call, CONTACT, "公开昵称", "")
+    assert linked["id"] == owner["id"] and linked["channel"] == "客户中心" and linked["version"] == 2
+    assert call("workspace.snapshot")["customerCount"] == 1
+    call("device.stop", ticket=ticket)
+
+    # Reconnecting with media cannot override a deliberately reset name or a lock.
+    call("customers.save", id=owner["id"], version=2, name=CONTACT, photo="")
+    locked = "+12025550167"
+    call("customers.save", phone=locked, name=locked, locked=True)
+    call("customers.save", phone=OTHER, name=OTHER)
+    call("assistant.authorize", account="A", archive=True, media=True)
+    device, ticket = connect(call, runtime, True, profile_names=True)
+    device.private("保持锁定", phone=locked)
+    device.private("有头像和姓名", phone=OTHER)
+    command = lookup(device, 0)
+    assert command["phone"] == OTHER and command["publicName"]
+    respond(device, command, publicName=True, pushname="会话昵称")
+    wait(lambda: progress(call), lambda r: r["namesSaved"] == r["portraitsSaved"] == 1)
+    assert check_customer(call, OTHER, "会话昵称", PHOTO)["version"] == 2
+    check_customer(call, CONTACT, CONTACT, "")
+    check_customer(call, locked, locked, "")
+    assert call("workspace.snapshot")["customerCount"] == 3
+    call("device.stop", ticket=ticket)
 
 
 def direct(home, runtime):
@@ -203,7 +246,8 @@ def waha(call, mock):
     mock.lookups, mock.busy, mock.avatar = [], False, PHOTO
     account(call)
     call("assistant.authorize", account="A", archive=True, media=True)
-    group_customer(call, "已有客户", CONTACT)
+    mock.profile = dict(name="通讯录私有备注", pushname="公开显示名")
+    group_customer(call, CONTACT, CONTACT)
     mock.chats[0]["archived"] = False
 
     def start(**options):
@@ -216,10 +260,11 @@ def waha(call, mock):
     for bad in (dict(media=False), dict(background=False)):
         rejected(lambda: start(**bad), "授权|媒体|后台|头像")
     assert not mock.lookups
-    ticket = start()
+    ticket = start(profileNames=True)
     row = wait(lambda: progress(call), lambda row: row["portraitsSaved"] == 2)
     assert row["portraits"] and sorted(mock.lookups) == [jid(CONTACT), jid(OTHER)]
-    check_customer(call, CONTACT, "已有客户", PHOTO)
+    assert row["namesSaved"] == 1
+    check_customer(call, CONTACT, "公开显示名", PHOTO)
     check_pending(call, OTHER)
     assert call("workspace.snapshot")["customerCount"] == 1
     call("device.stop", ticket=ticket)
@@ -227,6 +272,8 @@ def waha(call, mock):
 
 if __name__ == "__main__":
     with temporary_device(HELPER) as runtime, TemporaryDirectory() as home:
+        with TemporaryDirectory() as test, workspace(test, create=True) as call:
+            private_names(call, runtime)
         direct(home, runtime)
         with TemporaryDirectory() as other, workspace(other, create=True) as call:
             isolation(call, runtime)

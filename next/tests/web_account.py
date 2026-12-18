@@ -41,11 +41,11 @@ def check(call):
     assert lookup() == {"status": "waiting", "portraitId": 0}
     assert not call("workspace.snapshot")["customerCount"]
     # The CRM write performs linkage. The sidebar never opens a thread for B.
-    customer = call("customers.save", name="同号原档", phone=CONTACT, city="广州", job="教师", years="5")
+    customer = call("customers.save", name="同号原档", phone=CONTACT, city="广州", job="教师", years="5", channel="已有渠道")
     before = call("workspace.snapshot")
     row, = before["contacts"]
-    expected = dict(status="matched", customerId=customer["id"], name="同号原档", city="广州", job="教师", years="5",
-                    version=row["version"], hasPhoto=False)
+    expected = dict(status="matched", customerId=customer["id"], name="同号原档", city="广州", job="教师", years="5", channel="已有渠道",
+                    version=row["version"], hasPhoto=False, groupName="")
     assert lookup() == dict(expected, threadId=row["threadId"])
     assert lookup(account="B") == dict(expected, threadId=0)
     assert len(call("workspace.thread", threadId=row["threadId"])["messages"]) == 2
@@ -54,6 +54,8 @@ def check(call):
 
     call("customers.save", name="区号待核对", phone=OTHER[1:])
     assert lookup(phone=OTHER) == {"status": "blocked"}
+    exact = call("customers.save", name="国际号码", phone=OTHER)
+    assert lookup(phone=OTHER)["customerId"] == exact["id"]
     call("maintenance.exclude", phone=CONTACT[1:])
     assert lookup() == {"status": "blocked"}
     call("maintenance.exclude", phone=CONTACT[1:], remove=True)

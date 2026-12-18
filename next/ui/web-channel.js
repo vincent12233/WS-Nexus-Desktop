@@ -30,11 +30,14 @@ export function useWebSessions(enabled,options) {
     const changed=({detail})=>{if(detail)sessions.status(detail)}
     window.addEventListener('nexus-wa-status',changed)
     window.addEventListener('nexus-lock',sessions.lock)
+    window.addEventListener('offline',sessions.offline)
     window.addEventListener('online',sessions.online)
+    if(!navigator.onLine)sessions.offline()
     sessions.restore().catch(()=>{})
     return ()=>{
       window.removeEventListener('nexus-wa-status',changed)
       window.removeEventListener('nexus-lock',sessions.lock)
+      window.removeEventListener('offline',sessions.offline)
       window.removeEventListener('online',sessions.online)
       sessions.lock()
     }

@@ -33,17 +33,19 @@ internal sealed partial class DirectClient
         return new {name,pushname,photo=image,note,transport="device"};
     }
 
-    internal async Task<string> CapturePortrait(string phone,CancellationToken token)
+    internal async Task<(string Name,string Photo)> CaptureProfile(string phone,bool name,bool photo,CancellationToken token)
     {
-        var reply=await RequestContact(phone,true,true,true,token).ConfigureAwait(false);
+        var reply=await RequestContact(phone,photo,photo,true,token,name).ConfigureAwait(false);
+        var label=name?WahaClient.GroupLabel(phone,reply.Text("pushname",256)):"";
+        if(!photo)return (label,"");
         const int maxBytes=512*1024;
         if(!reply.TryGetProperty("data",out var field) || field.ValueKind!=JsonValueKind.String ||
-            field.GetString() is not {Length:>0 and <=(maxBytes+2)/3*4} data)return "";
-        try { return WahaClient.ContactImage(data,maxBytes:maxBytes); }
-        catch(Exception ex) when(ex is FormatException or InvalidOperationException) { return ""; }
+            field.GetString() is not {Length:>0 and <=(maxBytes+2)/3*4} data)return (label,"");
+        try { return (label,WahaClient.ContactImage(data,maxBytes:maxBytes)); }
+        catch(Exception ex) when(ex is FormatException or InvalidOperationException) { return (label,""); }
     }
 
-    async Task<JsonElement> RequestContact(string phone,bool photo,bool thumbnail,bool capture,CancellationToken token)
+    async Task<JsonElement> RequestContact(string phone,bool photo,bool thumbnail,bool capture,CancellationToken token,bool publicName=false)
     {
         var connectionId=Connection;
         int approval=ApprovalVersion;
@@ -59,18 +61,19 @@ internal sealed partial class DirectClient
         string request=pending.Id;
         try
         {
-            await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail,capture},connectionId,token);
+            await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail,capture,publicName},connectionId,token);
             var reply=await pending.Result.Task.WaitAsync(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if(!Allowed() || reply.Text("connectionId")!=connectionId || reply.Text("phone")!=phone ||
-                reply.Text("result")!="ok" || reply.Flag("capture")!=capture || capture && !reply.Flag("thumbnail"))
+                reply.Text("result")!="ok" || reply.Flag("capture")!=capture || capture &&
+                (reply.Flag("thumbnail")!=thumbnail || reply.Flag("publicName")!=publicName))
                 throw new InvalidOperationException("未能核实该联系人，请检查接收范围、归档状态及设备连接。");
             return reply;
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested)
         {
             if(Connection==connectionId && !stop.IsCancellationRequested)
-                try { await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail,capture,cancel=true},connectionId,stop.Token); }
+                try { await Write(new {action="desktop-contact",connectionId,request,phone,photo,thumbnail,capture,publicName,cancel=true},connectionId,stop.Token); }
                 catch(Exception ex) when(ex is IOException or OperationCanceledException or InvalidOperationException) { }
             throw;
         }

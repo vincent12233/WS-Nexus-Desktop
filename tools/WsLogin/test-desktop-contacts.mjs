@@ -194,3 +194,27 @@ test('portrait capture respects permission changes, archive checks, identity, re
     assert.equal(packets.length,0);
     assert.equal(downloads,1);
 });
+
+test('private name capture returns only the public label and needs no media access',async()=>{
+    const {ev,mode,helper,packets,socket,blocked}=fixture();
+    mode.media=false;
+    let images=0;
+    socket.profilePictureUrl=()=>{images++};
+    ev.emit('contacts.upsert',[{id:peer,lid:'42@lid',name:'private note',notify:'public label'}]);
+    const query={...capture,thumbnail:false,photo:false,publicName:true};
+    await helper.lookup(query);
+    const result=packets.pop();
+    assert.equal(result.result,'ok');
+    assert.equal(result.publicName,true);
+    assert.equal(result.pushname,'public label');
+    assert.equal(result.name,undefined);
+    assert.equal(result.data,'');
+    await helper.lookup({...capture,publicName:true});
+    assert.equal(packets.pop().result,'unavailable');
+    blocked.add('42@lid');
+    await helper.lookup(query);
+    assert.equal(packets.pop().pushname,undefined);
+    await helper.lookup({...query,publicName:false});
+    assert.equal(packets.pop().result,'unavailable');
+    assert.equal(images,0);
+});

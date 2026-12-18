@@ -6,7 +6,7 @@ import {portrait} from './desk.jsx'
 
 export const title=r=>r.alias||r.nickname||'助理 '+r.code
 export const binding=r=>({account:r.code,generation:r.generation})
-const pageLabel={idle:'未打开',loading:'启动中',slow:'加载较慢',reconnecting:'重连中',failed:'连接失败'}
+const pageLabel={idle:'未打开',loading:'启动中',slow:'加载较慢',waiting:'等待网络',reconnecting:'重连中',failed:'连接失败'}
 const presence={signed:'已登录',pair:'待扫码',offline:'网络离线',unknown:'待确认'}
 
 // Codes often share a prefix. Keep the distinguishing suffix visible even

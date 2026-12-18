@@ -6,24 +6,25 @@ internal sealed partial class DeviceImport
 {
     sealed partial class Job
     {
-        bool portraits,portraitsChanged;
+        bool portraits,profileNames,portraitsChanged;
         int portraitSource;
         string portraitCursor="";
         long portraitThread=long.MaxValue;
-        int portraitsSaved;
+        int portraitsSaved,namesSaved;
+        long newestThread=-1,nextThreadCheck;
         long nextPortrait,notifyPortraits;
         readonly Queue<string> recentPortraits=new(),olderPortraits=new();
         readonly HashSet<string> queuedPortraits=new(StringComparer.Ordinal);
-        readonly Dictionary<string,long> attemptedPortraits=new(StringComparer.Ordinal);
+        readonly Dictionary<string,(long Until,bool Pending)> attemptedPortraits=new(StringComparer.Ordinal);
         sealed record PortraitQuery(Workspace.PortraitTarget Target,int Approval,
-            CancellationTokenSource Stop,Task<string> Response);
+            CancellationTokenSource Stop,Task<(string Name,string Photo)> Response);
         PortraitQuery? portraitQuery;
 
         void QueuePortrait(string peer,bool older=false)
         {
-            if(!portraits || peer==phone || !ValidPhone(peer) || contact!=null && peer!=contact.Phone ||
+            if(!portraits && !profileNames || peer==phone || !ValidPhone(peer) || contact!=null && peer!=contact.Phone ||
                 known!=null && !known.ContainsKey(peer) || queuedPortraits.Count>=10000 ||
-                attemptedPortraits.GetValueOrDefault(peer)>Environment.TickCount64 || !queuedPortraits.Add(peer))return;
+                attemptedPortraits.GetValueOrDefault(peer).Until>Environment.TickCount64 || !queuedPortraits.Add(peer))return;
             (older?olderPortraits:recentPortraits).Enqueue(peer);
         }
 
@@ -35,6 +36,7 @@ internal sealed partial class DeviceImport
             // locked chats must not hide later ones or stall the first live packet.
             const int page=128;
             if(contact!=null){QueuePortrait(contact.Phone);portraitSource=3;return;}
+            if(!portraits)portraitSource=2;
             if(portraitSource<2)
             {
                 var peers=sql.Rows(portraitSource==0?"""
@@ -51,17 +53,44 @@ internal sealed partial class DeviceImport
             }
             var rows=sql.Rows("""
                 SELECT t.id,c.phone FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
-                WHERE t.account=$p0 AND t.id<$p1 AND c.archived=0 AND c.phone<>'' AND c.avatar IS NULL
+                WHERE t.account=$p0 AND t.id<$p1 AND c.archived=0 AND c.phone<>''
+                  AND (($p3 AND c.avatar IS NULL) OR ($p4 AND c.name IN ('',c.phone)))
                 ORDER BY t.id DESC LIMIT $p2
-                """,r=>(Id:r.GetInt64(0),Phone:r.GetString(1)),Account,portraitThread,page);
+                """,r=>(Id:r.GetInt64(0),Phone:r.GetString(1)),Account,portraitThread,page,portraits,profileNames);
             foreach(var row in rows)QueuePortrait(row.Phone,true);
             if(rows.Count<page)portraitSource++;
             else portraitThread=rows[^1].Id;
         }
 
-        async Task<string> ReadPortrait(string peer,CancellationToken token) =>
-            direct!=null ? await direct.CapturePortrait(peer,token).ConfigureAwait(false) :
-                (await client!.VerifiedProfile(phone,peer,true,token).ConfigureAwait(false)).Photo;
+        // A CRM edit can link a waiting chat without another packet from the phone.
+        // Scan only threads created since the initial backfill, in bounded pages.
+        void NewlyLinked(ModuleDb sql,long now)
+        {
+            nextThreadCheck=now+2000;
+            long latest=sql.Id("SELECT coalesce(max(id),0) FROM ws_thread");
+            if(newestThread<0 || latest<=newestThread){newestThread=latest;return;}
+            const int page=128;
+            var rows=sql.Rows("""
+                SELECT t.id,c.phone FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
+                WHERE t.id>$p0 AND t.id<=$p1 AND t.account=$p2 AND c.archived=0 AND c.name IN ('',c.phone)
+                ORDER BY t.id LIMIT $p3
+                """,r=>(Id:r.GetInt64(0),Phone:r.GetString(1)),newestThread,latest,Account,page);
+            foreach(var row in rows)
+            {
+                // A pending portrait lookup did not request the new customer's name.
+                if(attemptedPortraits.GetValueOrDefault(row.Phone).Pending)attemptedPortraits.Remove(row.Phone);
+                QueuePortrait(row.Phone);
+            }
+            newestThread=rows.Count<page?latest:rows[^1].Id;
+        }
+
+        Workspace.PortraitTarget? Target(ModuleDb sql,string peer) =>
+            Allowed(sql,peer)?Workspace.MissingConversationPortrait(sql,Account,peer,
+                portraits && Assistant.CanReceiveMedia(sql,Account,peer),profileNames):null;
+
+        Task<(string Name,string Photo)> ReadPortrait(Workspace.PortraitTarget target,CancellationToken token) =>
+            direct!=null ? direct.CaptureProfile(target.Peer,target.Name,target.Photo,token) :
+                client!.VerifiedProfile(phone,target.Peer,target.Photo,token,publicNameOnly:true);
 
         void CancelPortrait()
         {
@@ -78,19 +107,19 @@ internal sealed partial class DeviceImport
         {
             portraitQuery=null;
             using var stop=query.Stop;
-            string photo;
-            try { photo=query.Response.GetAwaiter().GetResult(); }
+            (string Name,string Photo) result;
+            try { result=query.Response.GetAwaiter().GetResult(); }
             catch(WahaClient.IdentityMismatch){throw;}
             catch(WahaClient.Throttled){nextPortrait=Environment.TickCount64+60000;return;}
             catch(Exception ex) when(ex is OperationCanceledException or InvalidOperationException or
                 IOException or ArgumentException or FormatException){return;}
-            if(photo=="" || stop.IsCancellationRequested || !PortraitReady || query.Approval!=ApprovalVersion)return;
+            string photo=query.Target.Photo?result.Photo:"",name=query.Target.Name?result.Name:"";
+            if(photo=="" && name=="" || stop.IsCancellationRequested || !PortraitReady || query.Approval!=ApprovalVersion)return;
             using var tx=db.BeginTransaction();
             var sql=new ModuleDb(db,tx);
             Validate(sql);
             string peer=query.Target.Peer;
-            if(!Allowed(sql,peer) || !Assistant.CanReceiveMedia(sql,Account,peer))return;
-            var current=Workspace.MissingConversationPortrait(sql,Account,peer);
+            var current=Target(sql,peer);
             if(current!=query.Target)
             {
                 // If an unmatched number became a customer during the lookup, fetch
@@ -102,10 +131,11 @@ internal sealed partial class DeviceImport
                 }
                 return;
             }
-            Workspace.SaveConversationPortrait(sql,Account,access.Generation,current,photo);
+            Workspace.SaveConversationPortrait(sql,Account,access.Generation,current,photo,name);
             if(query.Approval!=ApprovalVersion || !PortraitReady)return;
             tx.Commit();
-            portraitsSaved++;
+            if(photo!="")portraitsSaved++;
+            if(name!="")namesSaved++;
             portraitsChanged=true;
         }
 
@@ -113,7 +143,7 @@ internal sealed partial class DeviceImport
         // the user's manual photo preview. The pump never waits for a network read.
         public void PollPortraits(SqliteConnection db)
         {
-            if(!portraits)return;
+            if(!portraits && !profileNames)return;
             var now=Environment.TickCount64;
             if(portraitQuery is {} query)
             {
@@ -131,23 +161,24 @@ internal sealed partial class DeviceImport
                 portraitsChanged=false;
                 notifyPortraits=now+3000;
             }
+            bool checkLinks=profileNames && now>=nextThreadCheck && queuedPortraits.Count<=9800;
             if(portraitQuery!=null || !PortraitReady || now<nextPortrait ||
-                portraitSource==3 && queuedPortraits.Count==0)return;
+                !checkLinks && portraitSource==3 && queuedPortraits.Count==0)return;
             var sql=new ModuleDb(db);
             Validate(sql);
+            if(checkLinks)NewlyLinked(sql,now);
             if(portraitSource<3 && queuedPortraits.Count==0)LoadPortraits(sql);
             using var commands=sql.ReuseCommands();
             while(recentPortraits.TryDequeue(out string? peer) || olderPortraits.TryDequeue(out peer))
             {
                 queuedPortraits.Remove(peer);
-                if(Allowed(sql,peer) && Assistant.CanReceiveMedia(sql,Account,peer) &&
-                    Workspace.MissingConversationPortrait(sql,Account,peer) is {} target)
+                if(Target(sql,peer) is {} target)
                 {
                     if(attemptedPortraits.Count>=20000)attemptedPortraits.Clear();
-                    attemptedPortraits[peer]=Environment.TickCount64+30*60*1000;
+                    attemptedPortraits[peer]=(Environment.TickCount64+30*60*1000,target.Customer==0);
                     var stop=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                     stop.CancelAfter(TimeSpan.FromSeconds(25));
-                    portraitQuery=new(target,ApprovalVersion,stop,ReadPortrait(peer,stop.Token));
+                    portraitQuery=new(target,ApprovalVersion,stop,ReadPortrait(target,stop.Token));
                     nextPortrait=Environment.TickCount64+500;
                     return;
                 }

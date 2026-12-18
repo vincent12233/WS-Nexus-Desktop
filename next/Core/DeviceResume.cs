@@ -10,10 +10,10 @@ internal sealed partial class DeviceImport
     // against the exact workspace, account, device identity and authorization revision.
     // Never serialize a session token, WAHA secret or permission to send.
     sealed record ReceivePlan(string Scope,string Peer,bool Media,bool Portraits,bool IncludeArchived,
-        bool SuggestFill,bool FillWhenLinked)
+        bool SuggestFill,bool FillWhenLinked,bool ProfileNames=false)
     {
         internal JsonElement Args(string phone)=>JsonSerializer.SerializeToElement(new {
-            scope=Scope,peer=Peer,media=Media,portraits=Portraits,includeArchived=IncludeArchived,
+            scope=Scope,peer=Peer,media=Media,portraits=Portraits,profileNames=ProfileNames,includeArchived=IncludeArchived,
             suggestFill=SuggestFill,fillWhenLinked=FillWhenLinked,me=phone,confirm=true,background=true
         });
     }
@@ -123,7 +123,7 @@ internal sealed partial class DeviceImport
             {
                 var scope=followCustomers?"customers":contact==null?"all":"single";
                 SavePlan(db,access,new(scope,contact?.Phone??"",receiveMedia,portraits,
-                    includeArchived,suggestFill,FillWhenLinked));
+                    includeArchived,suggestFill,FillWhenLinked,profileNames));
                 AutoResume=true;
             }
             else

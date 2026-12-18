@@ -60,7 +60,7 @@ internal sealed partial class WahaClient
 
     // The caller supplies one verified group member or private peer. Do not read the full
     // address book, chat history or a URL returned by the device.
-    internal Task<(string Name,string Photo)> VerifiedProfile(string me,string peer,bool photo,CancellationToken token)=>
+    internal Task<(string Name,string Photo)> VerifiedProfile(string me,string peer,bool photo,CancellationToken token,bool publicNameOnly=false)=>
         Read(async ct=>{
             if(peer==me || !peer.StartsWith('+') || !Digits(peer[1..]) || peer[1]=='0')throw InvalidResponse();
             await RequireSameSession(me,ct).ConfigureAwait(false);
@@ -68,7 +68,8 @@ internal sealed partial class WahaClient
             using var response=await Get("contacts"+query,1024*1024,ct).ConfigureAwait(false);
             var card=response.RootElement;
             if(!MatchesMember(card,me,peer,requireId:true))throw InvalidResponse();
-            string name=MemberName(card,peer);
+            string name=publicNameOnly?GroupLabel(peer,Text(card,"pushname"),Text(card,"pushName"),
+                Text(card,"notify"),Text(card,"verifiedName"),Text(card,"verifiedBizName")):MemberName(card,peer);
             string image=photo?MemberPhoto(card):"";
             if(photo && image=="")
             {

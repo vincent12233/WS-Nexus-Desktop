@@ -17,7 +17,7 @@ def start(call, runtime, code, phone, remember, peer=""):
     ticket = call("device.probe", **grant(call, code), **scope, consent=True, me=phone)["ticket"]
     assert poll(call, ticket)["phase"] == "ready"
     call("device.start", **scope, ticket=ticket, confirm=True, send=True, resume=remember, background=True,
-         suggestFill=True, fillWhenLinked=True)
+         suggestFill=True, fillWhenLinked=True, profileNames=True)
     if not peer:
         until(lambda: dev.commands("sync-settings"))
 
@@ -39,7 +39,7 @@ def check(home, runtime):
         assert call("device.resume", **grant(call))["started"]
         assert not call("device.resume", **grant(call))["started"]
         row, = wait(lambda:call("device.list")["rows"],lambda rows:rows and rows[0]["phase"]=="online")
-        assert row["autoResume"] and not row["send"] and row["includeArchived"] and row["fillWhenLinked"]
+        assert row["autoResume"] and not row["send"] and row["includeArchived"] and row["fillWhenLinked"] and row["profileNames"]
         toggle = dict(account="A", generation=1, ticket=row["ticket"], confirm=True)
         call("device.autoResume", **dict(toggle, account="B"), enabled=False, expect_error="授权")
         assert marker.exists()

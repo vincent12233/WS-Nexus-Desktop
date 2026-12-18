@@ -55,8 +55,8 @@ internal sealed partial class DeviceImport
         public int ApprovalVersion=>direct?.ApprovalVersion??wahaApproval;
         bool LiveWake=>phase=="waiting" && events?.Pending==true;
         public bool PageReady=>phase=="syncing" && request is {IsCompletedSuccessfully:true} ||
-            phase=="online" && rooms==null && direct is {Status:"WORKING",PacketsReady:true};
-        public bool Due=>Environment.TickCount64>=nextCheck || LiveWake || direct is {Status:"WORKING",PacketsReady:true} or {CheckingCustomers:true};
+            phase is "online" or "reconnecting" && rooms==null && direct is {CanDrain:true,PacketsReady:true};
+        public bool Due=>Environment.TickCount64>=nextCheck || LiveWake || direct is {CanDrain:true,PacketsReady:true} or {CheckingCustomers:true};
         public bool Finished=>phase=="done" || (!manage && phase=="offline" && status!="SCAN_QR_CODE");
         public Transfer? Sending {get;set;}
         public object Progress(string? image=null)=>new {
@@ -69,7 +69,7 @@ internal sealed partial class DeviceImport
             directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
             archiveWaiting=direct?.ArchiveWaiting??false,archiveLimited=direct?.ArchiveLimited??false,
-            autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
+            autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
             waitSeconds=phase is "waiting" or "reconnecting"?Math.Max(0,(resumeAt-Environment.TickCount64+999)/1000):0
         };
 
@@ -213,6 +213,8 @@ internal sealed partial class DeviceImport
             if(args.Flag("media") && !access.Media)throw Changed();
             if(direct!=null && args.Flag("media")!=receiveMedia)throw Changed();
             receiveMedia=args.Flag("media");
+            profileNames=args.Flag("profileNames");
+            if(profileNames && (!background || access.IsSeat))throw Changed();
             portraits=args.Flag("portraits");
             if(portraits && (!background || !receiveMedia || access.IsSeat))throw Changed();
             startedAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -231,7 +233,7 @@ internal sealed partial class DeviceImport
                         "助理 "+Account+(contact!=null?" · 指定一位联系人":followCustomers?" · 跟随客户中心":known!=null?" · 仅本机已有私聊":" · 全部可用私聊"))+
                     (background?" · 锁定后继续后台接收":interval==0?" · 单次":$" · 每 {minutes} 分钟")+
                     (includeArchived?" · 含已归档私聊":"")+(receiveMedia?" · 允许媒体":"")+(send?" · 允许逐条确认发送":"")+
-                    (portraits?" · 自动采集会话头像":"")+(suggestFill?" · 对照客户中心生成补档建议":"")+(FillWhenLinked?" · 关联后自动补空":"")+
+                    (profileNames?" · 补齐客户显示名":"")+(portraits?" · 自动采集会话头像":"")+(suggestFill?" · 对照客户中心生成补档建议":"")+(FillWhenLinked?" · 关联后自动补空":"")+
                     (live?" · WAHA 实时通知":"")+(sendFiles?" · 允许发送群附件":""));
                 tx.Commit();
             }
@@ -561,7 +563,7 @@ internal sealed partial class DeviceImport
         {
             var device=direct!;
             ExpireHistory();
-            status=device.Status;
+            status=device.CheckedStatus(phone);
             if(status is "FAILED" or "REVOKED")
                 throw new InvalidOperationException(device.Error.Length==0?"设备已退出，请重新配对。":device.Error);
             if(status!="WORKING")
@@ -572,6 +574,7 @@ internal sealed partial class DeviceImport
                     phase="reconnecting";
                     if(rooms!=null)ClearDeviceCatalog(rooms);
                     nextCheck=Environment.TickCount64+1000;
+                    if(rooms==null && device.CanDrain)DrainInbox(db,sql,device);
                 }
                 else if(status=="SCAN_QR_CODE")
                 {
@@ -585,7 +588,6 @@ internal sealed partial class DeviceImport
                 }
                 return null;
             }
-            if(device.Me!=phone)throw Changed();
             if(!Background)
             {
                 phase="ready";
@@ -598,13 +600,19 @@ internal sealed partial class DeviceImport
                 PollDeviceRooms(db,rooms);
                 return null;
             }
-            if(!device.PacketsReady)return null;
+            DrainInbox(db,sql,device);
+            return null;
+        }
+
+        void DrainInbox(SqliteConnection db,ModuleDb sql,DirectClient device)
+        {
+            if(!device.PacketsReady)return;
             var batch=device.Poll(
                 p=>Allowed(sql,p),
                 p=>receiveMedia && Assistant.CanReceiveMedia(sql,Account,p),
                 (p,id,_)=>ExternalIds(sql,p,id).Count);
             var directory=device.PollDirectory();
-            if(batch.Count==0 && directory.Count==0)return null;
+            if(batch.Count==0 && directory.Count==0)return;
             // One short transaction for the whole page rather than a disk commit per
             // phone. The UI shares this connection, so yield before another page.
             using var tx=db.BeginTransaction();
@@ -638,7 +646,6 @@ internal sealed partial class DeviceImport
             completed=visited.Count;
             added=linked+pending;
             if(batch.Count>0)lastComplete=Now;
-            return null;
         }
 
         void Save(SqliteConnection db,WahaClient.Chat chat,WahaClient.Page<WahaClient.Message> page)

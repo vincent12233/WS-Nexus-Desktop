@@ -320,9 +320,18 @@ def check(context, home, runtime):
         click("切换到助理 A", accounts)
         layout(first)
         live(first, second)
+        # Simulate network events without allowing the fixture internet access.
+        page.evaluate("window.dispatchEvent(new Event('online'))")
         page.evaluate("view => webStatus(view,'failed')", second)
         expect(accounts).to_contain_text("重连中")
+        page.evaluate("window.dispatchEvent(new Event('offline'))")
+        expect(accounts).to_contain_text("等待网络")
         live(first)
+        click("切换到助理 B", accounts)
+        expect(pane).to_have_attribute("data-state", "waiting")
+        expect(pane).to_contain_text("网络恢复后将自动重连")
+        click("切换到助理 A", accounts)
+        layout(first)
         page.evaluate("window.dispatchEvent(new Event('online'))")
         replacement = opened(3, "B")
         live(first, replacement)
@@ -375,6 +384,7 @@ def check(context, home, runtime):
 
         # A matching customer is picked up without querying again or reloading the site.
         expect(customer.get_by_text("同号主档", exact=True)).to_be_visible()
+        expect(customer.get_by_text("测试群", exact=True)).to_be_visible()
         expect(customer.get_by_text("Delhi", exact=True)).to_be_visible()
         if shots:
             page.screenshot(path=shots / "web-matched.png")
@@ -426,6 +436,11 @@ def check(context, home, runtime):
         page.locator("[data-tab=home]").click()
         expect(pane).to_have_count(0)
         live(reopened,other)
+        # Lose B's web process outside the workbench. Both independent
+        # receivers should keep their grants and store their own message.
+        page.evaluate("window.dispatchEvent(new Event('offline'))")
+        page.evaluate("view => webStatus(view,'failed')", other)
+        live(reopened)
         unlinked = "+12025550156"
         device.private("仅助理 A", phone=unlinked, key="PARALLEL")
         second_device.private("仅助理 B", phone=unlinked, key="PARALLEL")
@@ -436,10 +451,15 @@ def check(context, home, runtime):
             assert peer("workspace.snapshot")["customerCount"] == 1
         assert device.commands("sync-settings") == [initial]
         assert second_device.commands("sync-settings") == [initial_b] and not second_device.commands("send")
+        live(reopened)
+        assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length")==5
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        page.wait_for_function("webPages.size===2")
+        assert not page.evaluate("placed")
         page.locator("[data-tab=chat]").click()
         layout(reopened)
+        other = opened(6, "B")
         live(reopened,other)
-        assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length")==5
         # B alone granted portrait access. The pending portrait must stay in
         # that inbox until a matching CRM record is independently created.
         request = lookup(second_device, 0)
@@ -476,7 +496,7 @@ def check(context, home, runtime):
         card = accounts.locator(".wa-card").filter(has_text="售后一组")
         expect(card.locator(".wa-account")).to_have_attribute("aria-pressed","true")
         code = page.evaluate("webCalls.filter(c=>c.action==='web.open').at(-1).args.account")
-        third = opened(6, code)
+        third = opened(7, code)
         layout(third)
         live(reopened,other,third)
         card.locator(".wa-account").click(button="right")

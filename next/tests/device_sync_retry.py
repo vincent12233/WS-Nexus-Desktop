@@ -59,7 +59,7 @@ def check(call, runtime):
     connection = device.commands("sync-settings")[0]["connectionId"]
     refuse(progress()["approval"])
     refuse(status("unsupported")["approval"])
-    failures = ("directory-error", "recent", "phone-offline", "declined", "timeout", "error", "expired", "empty", "busy")
+    failures = ("directory-error", "scheduled", "recent", "phone-offline", "declined", "timeout", "error", "expired", "empty", "busy")
     for count, failure in enumerate(failures, 1):
         failed = status(failure)
         assert failed["canRetryArchive"]
@@ -106,6 +106,9 @@ def check(call, runtime):
 def check_ui(context, home, runtime):
     with opened_device(context, home, runtime) as (page, device, _):
         row = page.locator(".device-row").filter(has_text="助理 A")
+        device.emit("private-sync", result="scheduled")
+        expect(row).to_contain_text("满 15 分钟后会自动补收一次")
+        assert not device.commands(RETRY)
         device.emit("private-sync", result="phone-offline")
         expect(row).to_contain_text("手机离线")
         click("重试历史", row)

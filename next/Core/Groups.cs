@@ -274,16 +274,18 @@ public static partial class Groups
             var scope=memberId==0?"m.group_id=$p0 AND "+Readable:"m.id=$p0";
             var profiles=sql.Rows($"""
                 SELECT c.id,c.phone,c.name,c.group_name,m.name,g.name,g.external_id,g.channel,
-                    coalesce(p.group_code,''),coalesce(p.channel,''),c.avatar IS NULL AND coalesce(p.avatar_data,'')=''
+                    coalesce(p.group_code,''),coalesce(p.channel,''),c.avatar IS NULL AND coalesce(p.avatar_data,'')='',
+                    {Workspace.MissingName}
                 FROM ws_member m JOIN ws_group g ON g.id=m.group_id JOIN ws_customer c ON c.id=m.customer
                 LEFT JOIN crm_profile p ON p.customer=c.id WHERE coalesce(p.locked,0)=0 AND {scope}
                 """,r=>new {customer=r.GetInt32(0),phone=r.GetString(1),name=r.GetString(2),source=r.GetString(3),
                     observed=r.GetString(4),group=r.GetString(5),key=r.GetString(6),channel=r.GetString(7),
-                    code=r.GetString(8),current=r.GetString(9),missingPhoto=r.GetBoolean(10)},memberId==0?groupId:memberId);
+                    code=r.GetString(8),current=r.GetString(9),missingPhoto=r.GetBoolean(10),missingName=r.GetBoolean(11)},memberId==0?groupId:memberId);
             int changed=0;
             foreach(var p in profiles)
             {
-                var name=(p.name=="" || p.name==p.phone) && p.observed!=""?p.observed:p.name;
+                var observed=p.missingName?WahaClient.GroupLabel(p.phone,p.observed):"";
+                var name=observed!=""?observed:p.name;
                 var image=p.missingPhoto && photo!="" && sql.Id(
                     "SELECT 1 FROM crm_history WHERE customer=$p0 AND verb='更换头像' LIMIT 1",p.customer)==0
                     ?InlinePhoto(photo):"";
@@ -634,7 +636,7 @@ public static partial class Groups
                 customer=(int)sql.Id("""
                     INSERT INTO ws_customer(name,phone,job,city,years,group_name,created_day)
                     VALUES($p0,$p1,'','','',$p2,date('now','localtime')) RETURNING id
-                    """,e.Name==""?phone:e.Name,phone,group.Name);
+                    """,WahaClient.GroupLabel(phone,e.Name) is {Length:>0} label?label:phone,phone,group.Name);
                 sql.Exec("INSERT INTO crm_profile(customer,raw_phone,channel,group_code,avatar_data) VALUES($p0,$p1,$p2,$p3,$p4)",
                     customer,phone,group.Channel,group.Key,InlinePhoto(photo));
                 Assistant.LinkPending(sql,phone);

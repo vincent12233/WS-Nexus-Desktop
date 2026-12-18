@@ -43,7 +43,10 @@ function fail(state){if(!stopped)emit(state);stop();}
 process.on('uncaughtException',()=>fail('failed'));
 process.on('unhandledRejection',()=>fail('failed'));
 input.on('close',stop);
-let lastHistoryReceived=0;
+const historyCooldown=15*60*1000;
+// A helper belongs to one paired identity. Carry only retry intent across
+// sockets, never the old request id, timer, history payload or authorization.
+let lastHistoryReceived=0,recoverHistory=false;
 function connect(restore){
     const connectionId=randomUUID();
     if(desktopGroups || desktopPrivate)desktopConnection=connectionId;
@@ -97,7 +100,7 @@ function connect(restore){
     }
     let online=false;
     let recentRequest=0,requestId='',requestSession='',responseTimer,bootstrapTimer,requestPending=false;
-    let initialSync=false;
+    let initialSync=false,canRecover=false,recoveryTimer;
     let historyWork=Promise.resolve();
     const ht=proto.HistorySync.HistorySyncType;
     const canSync=()=>privateMode && !known && accountHistory && discover;
@@ -106,10 +109,32 @@ function connect(restore){
     const currentRequest=msg=>requestId && (msg.fullHistorySyncOnDemandRequestMetadata?.requestId
         ?msg.fullHistorySyncOnDemandRequestMetadata.requestId===requestId
         :desktopPrivate && requestSession && msg.peerDataRequestSessionId===requestSession);
-    const directoryBusy=()=>!transportLive() || !online || !canSync() || requestPending || Date.now()-recentRequest<15000;
+    const directoryBusy=()=>!transportLive() || !online || !canSync() || (desktopPrivate && (awaitingGrant || restore)) ||
+        requestPending || Date.now()-recentRequest<15000;
+    const nextHistory=()=>Math.max(lastHistoryReceived,auth.historyRequested())+historyCooldown-Date.now();
+    function scheduleRecovery(){
+        if(!recoverHistory || recoveryTimer)return;
+        emit('private-sync',{result:'scheduled'});
+        recoveryTimer=setTimeout(()=>{
+            recoveryTimer=undefined;
+            if(recoverHistory && active())void fetchDirectory(true);
+        },Math.max(0,nextHistory(),recentRequest+15000-Date.now()));
+        recoveryTimer.unref();
+    }
     function finishSync(result){
+        const retry=requestPending && canRecover && ['timeout','phone-offline','error'].includes(result);
         requestPending=false;clearTimeout(responseTimer);
-        if(transportLive() && canSync())emit('private-sync',{result});
+        if(!transportLive() || !canSync())return;
+        if(retry){
+            recoverHistory=true;
+            scheduleRecovery();
+            return;
+        }
+        if(result==='received' || result==='declined' || result==='unsupported'){
+            recoverHistory=false;
+            clearTimeout(recoveryTimer);recoveryTimer=undefined;
+        }
+        emit('private-sync',{result});
     }
     async function requestDirectory(automatic){
         if(directoryBusy())return;
@@ -131,14 +156,20 @@ function connect(restore){
         // Catch up incremental chat changes after each connection, including a brief reconnect.
         if(archive.ready)current.resyncAppState(['regular','regular_low','regular_high'],false).catch(()=>{
             // A directory refresh must not overwrite a desktop history request or its result.
-            if(transportLive() && canSync() && started===recentRequest && !(desktopPrivate && requestId))
+            if(transportLive() && canSync() && started===recentRequest && !(desktopPrivate && (requestId || recoveryTimer)))
                 emit('private-sync',{result:'directory-error'});
         });
-        if(automatic && Date.now()-Math.max(lastHistoryReceived,auth.historyRequested())<15*60*1000){
-            if(desktopPrivate && !lastHistoryReceived)finishSync('recent');
+        if(automatic && nextHistory()>0){
+            if(recoverHistory)scheduleRecovery();
+            else if(desktopPrivate && !lastHistoryReceived)finishSync('recent');
             return;
         }
         clearTimeout(bootstrapTimer);bootstrapTimer=undefined;
+        // A manual request supersedes the timer. Neither a manual request
+        // nor a recovery attempt may schedule another attempt on failure.
+        canRecover=desktopPrivate && automatic && !recoverHistory;
+        recoverHistory=false;
+        clearTimeout(recoveryTimer);recoveryTimer=undefined;
         auth.markHistoryRequested(Date.now());
         requestPending=true;
         const attempt=requestId=randomUUID();requestSession='';
@@ -424,7 +455,13 @@ function connect(restore){
                 const response=item.key?.fromMe && item.message?.protocolMessage?.peerDataOperationRequestResponseMessage;
                 for(const result of response?.peerDataOperationResult??[]){
                     const reply=result.fullHistorySyncOnDemandRequestResponse;
-                    if(transportLive() && canSync() && requestId && (!desktopPrivate || requestPending) && reply?.requestMetadata?.requestId===requestId){
+                    if(transportLive() && canSync() && requestId && reply?.requestMetadata?.requestId===requestId){
+                        if(desktopPrivate && !requestPending){
+                            // A late refusal takes priority over the timeout retry.
+                            if(recoverHistory && [2,4].includes(reply.responseCode))
+                                finishSync(reply.responseCode===2?'declined':'unsupported');
+                            continue;
+                        }
                         if(reply.responseCode===0)emit('private-sync',{result:'accepted'});
                         else finishSync(({1:'expired',2:'declined',4:'unsupported',5:'phone-offline'})[reply.responseCode]??'error');
                     }
@@ -997,7 +1034,11 @@ function connect(restore){
             if(desktopConnection){
                 identity=inboxIdentity(auth.state.creds.me,current.user);
                 if(!identity || restore && restore.identity!==identity){fail('session-error');return;}
-                if(restore)offlineTimer=setTimeout(resumeOffline,45000).unref();
+                if(restore)offlineTimer=setTimeout(()=>{
+                    if(!restore || !transportLive())return;
+                    if(desktopPrivate)fail('session-error');
+                    else resumeOffline();
+                },45000).unref();
             }
             ++revision; retries=0; emit('online',{connectionId});
             online=true;
@@ -1009,6 +1050,8 @@ function connect(restore){
         }
         if(update.connection==='close'){
             finishArchiveAttempt();
+            if(requestPending && canRecover)recoverHistory=true;
+            clearTimeout(recoveryTimer);
             history?.cancel();
             clearPrivate?.();
             files?.clear();

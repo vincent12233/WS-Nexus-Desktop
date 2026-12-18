@@ -39,8 +39,8 @@ internal sealed partial class DirectClient : IDisposable
     readonly Channel<(JsonElement Data,bool Archive)> historyOffers=Channel.CreateBounded<(JsonElement,bool)>(64);
     // Some devices deliver one chat at a time. Drain up to 100 metadata rows
     // together so a directory of individual updates cannot monopolize the pipe.
-    readonly Channel<(string Connection,string Phone,long At)> directory=
-        Channel.CreateBounded<(string,string,long)>(10000);
+    readonly Channel<(string Phone,long At)> directory=
+        Channel.CreateBounded<(string,long)>(10000);
     internal int HistoryQueued=>historyPages.Reader.Count;
     internal bool PacketsReady=>inbox.Reader.TryPeek(out _) || historyPages.Reader.TryPeek(out _) ||
         historyOffers.Reader.TryPeek(out _) || directory.Reader.TryPeek(out _);
@@ -52,6 +52,11 @@ internal sealed partial class DirectClient : IDisposable
     internal bool CheckingCustomers=>Volatile.Read(ref customerRequest)!=null;
     internal string? TakeCustomerRequest()=>Interlocked.Exchange(ref customerRequest,null);
     bool AllPrivate=>role=="assistant" && scope=="" && known==null;
+    // Full-inbox packets and directory rows were authenticated at enqueue.
+    // Roster-bound sessions keep waiting for the renewed contact scope.
+    internal bool CanDrain=>Status=="WORKING" || (AllPrivate && active && Status=="RECONNECTING");
+    internal string CheckedStatus(string expected)=>expected==self ? state.Status :
+        throw new InvalidOperationException("设备本人号码已变化，请重新核对。");
     volatile bool active,media,archiveWaiting,archiveLimited,includeArchived;
     volatile string verifiedArchive="";
     string historySync="";
@@ -181,7 +186,7 @@ internal sealed partial class DirectClient : IDisposable
     internal string HistorySync=>Volatile.Read(ref historySync);
     internal bool CanRetryArchive=>AllPrivate && active && Status=="WORKING" &&
         !archiveWaiting && (verifiedArchive==Connection || ArchiveLimited) &&
-        HistorySync is "directory-error" or "recent" or "expired" or "declined" or "phone-offline" or "error" or "timeout" or "empty" or "busy";
+        HistorySync is "directory-error" or "scheduled" or "recent" or "expired" or "declined" or "phone-offline" or "error" or "timeout" or "empty" or "busy";
 
     internal void RetryArchive(int approval)
     {
@@ -339,7 +344,7 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="private-sync" && AllPrivate && packetConnection==Connection)
                 {
                     var result=data.Text("result",32);
-                    if(result is "recent" or "requested" or "accepted" or "received" or "expired" or "declined" or
+                    if(result is "recent" or "scheduled" or "requested" or "accepted" or "received" or "expired" or "declined" or
                         "unsupported" or "phone-offline" or "error" or "timeout" or "empty" or "busy" or "directory-error")
                         Volatile.Write(ref historySync,result);
                     continue;
@@ -466,16 +471,16 @@ internal sealed partial class DirectClient : IDisposable
                 !stamp.TryGetInt64(out long at) || at!=0 && (at<1_230_768_000 || at>limit) ||
                 row.TryGetProperty("archived",out _) && (!TryFlag(row,"archived",out bool archived) || archived && !ArchiveVerified))
                 continue;
-            await directory.Writer.WriteAsync((connection,phone,at),stop.Token);
+            await directory.Writer.WriteAsync((phone,at),stop.Token);
         }
     }
 
     internal IReadOnlyList<(string Phone,long At)> PollDirectory()
     {
-        if(!active || !AllPrivate || Status!="WORKING")return [];
+        if(!active || !AllPrivate || !CanDrain)return [];
         var rows=new List<(string Phone,long At)>();
         while(rows.Count<100 && directory.Reader.TryRead(out var row))
-            if(row.Connection==Connection)rows.Add((row.Phone,row.At));
+            rows.Add(row);
         return rows;
     }
 
@@ -490,7 +495,7 @@ internal sealed partial class DirectClient : IDisposable
         Func<string,bool> allowed,Func<string,bool> mediaAllowed,Func<string,string,bool,int> matchCount)
     {
         var rows=new List<(string,WahaClient.Message)>();
-        if(role!="assistant" || !active || Status!="WORKING")return rows;
+        if(role!="assistant" || !active || !CanDrain)return rows;
         bool CanFetch(string phone)=>media && Includes(phone) && allowed(phone) && mediaAllowed(phone);
         void Add(JsonElement item,bool verified,bool file=false,bool batch=false)
         {
@@ -555,6 +560,7 @@ internal sealed partial class DirectClient : IDisposable
                     rows.Add((peer,new(keyId,text,sent,0,Change:change,ChangedAt:at)));
                     break;
                 case "private-media-offer":
+                    if(Status!="WORKING")break;
                     if(connection=="")connection=Connection;
                     if(connection!=Connection)break;
                     string phone=payload.Text("phone"),key=PacketKey(payload);

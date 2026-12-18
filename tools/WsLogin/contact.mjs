@@ -102,9 +102,9 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         emit('desktop-book',{...header,result:'ok',rows,more,truncated:page.truncated});
         if(!more)page=undefined;
     }
-    async function lookup({request,phone,photo,connectionId:id,cancel,thumbnail=false,capture=false}){
+    async function lookup({request,phone,photo,connectionId:id,cancel,thumbnail=false,capture=false,publicName=false}){
         if(!active() || id!==connectionId || !/^[0-9a-f]{32}$/.test(request) ||
-            typeof thumbnail!=='boolean' || typeof capture!=='boolean')return;
+            typeof thumbnail!=='boolean' || typeof capture!=='boolean' || typeof publicName!=='boolean' || publicName && !capture)return;
         const slot=capture?'capture':thumbnail?'preview':'contact';
         const previous=lookups.get(slot);
         if(cancel){
@@ -117,7 +117,7 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         lookups.set(slot,controller);
         const {signal}=controller;
         const permitted=()=>ready() && active() && !signal.aborted && typeof phone==='string' && /^\+[1-9]\d{6,14}$/.test(phone) &&
-            !own({phone,identity:address(phone)}) && includes(phone) && (!capture || thumbnail) &&
+            !own({phone,identity:address(phone)}) && includes(phone) && (!capture || thumbnail || publicName && photo===false) &&
             (photo===false && !thumbnail || (photo===true && media()));
         const approved=permitted() && await allowed(address(phone));
         const valid=()=>approved && permitted() && permits(address(phone));
@@ -125,9 +125,11 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         if(lookups.get(slot)===controller)lookups.delete(slot);
         if(signal.aborted || !active())return;
         const header={request,connectionId,phone,thumbnail,capture};
+        if(publicName)header.publicName=true;
         if(valid()){
-            const card=thumbnail?null:seen.get(phone);
-            emit('desktop-contact',{...header,result:'ok',name:card?.name,pushname:card?.pushname,data});
+            const card=thumbnail && !publicName?null:seen.get(phone);
+            const pushname=card && permits(address(phone),card.uid)?card.pushname:undefined;
+            emit('desktop-contact',{...header,result:'ok',name:capture?undefined:card?.name,pushname,data});
         }else emit('desktop-contact',{...header,result:'unavailable'});
     }
     function reset(){

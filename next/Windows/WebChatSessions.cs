@@ -9,6 +9,12 @@ internal sealed class WebChatSessions<T>(Action<T> hide, Action<T> dispose) wher
         internal readonly string Account = account, Key = key, View = view;
         internal readonly T Page = page;
         internal bool Loaded {get;set;}
+        // Queued accounts do not consume this timeout. Once the first page
+        // loads, no timeout may evict it or interrupt a draft or QR scan.
+        long? navigationStarted;
+        internal void BeginNavigation(long now) => navigationStarted ??= now;
+        internal bool StartupExpired(long now) =>
+            !Loaded && navigationStarted is long start && now - start >= 60_000;
         internal bool Inspecting {get;set;}
         internal string Presence {get;set;}="";
         internal bool Authorized()

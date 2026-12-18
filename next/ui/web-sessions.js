@@ -24,7 +24,7 @@ export function createWebSessions(send,render,options) {
   const opened=new Promise(resolve=>{firstOpen=resolve})
   const current=row=>!locked&&(!authorized||authorized.has(key(row)))
   const delays=[3000,10000,30000]
-  let locked=false
+  let locked=false,disconnected=false
 
   function get(row) {
     const entry=pages.get(row?.code)
@@ -53,8 +53,8 @@ export function createWebSessions(send,render,options) {
     entry.retryable=retry
     entry.presence=entry.unread=undefined
     entry.error=message
-    entry.state=delay?'reconnecting':'failed'
-    if(delay)entry.timer=setTimeout(()=>{
+    entry.state=retry&&disconnected?'waiting':delay?'reconnecting':'failed'
+    if(entry.state==='reconnecting')entry.timer=setTimeout(()=>{
       if(pages.get(entry.code)===entry)start(entry,entry.attempt+1)
     },delay)
     render()
@@ -88,10 +88,12 @@ export function createWebSessions(send,render,options) {
       entry.unread=unread
       render()
     }
-    if(state==='ready') {
+    if(state==='ready'&&entry.state!=='ready') {
       clearTimeout(entry.timer)
       entry.state='ready'
-      entry.attempt=0
+      // A renderer can crash just after navigation. Only a sustained run earns
+      // a fresh retry budget. A subsequent navigation is still the same view.
+      if(entry.attempt)entry.timer=setTimeout(()=>{entry.attempt=0},60000)
       render()
     }
     if(state==='failed')fail(entry,'网页版无法加载，请检查网络和 WebView2 运行环境。后台采集独立运行。',true)
@@ -129,7 +131,19 @@ export function createWebSessions(send,render,options) {
   function foreground(){
     return Promise.race([opened,restore()])
   }
+  function offline(){
+    disconnected=true
+    let changed=false
+    for(const entry of pages.values()){
+      if(entry.state!=='reconnecting')continue
+      clearTimeout(entry.timer)
+      entry.state='waiting'
+      changed=true
+    }
+    if(changed)render()
+  }
   function online(){
+    disconnected=false
     for(const entry of [...pages.values()]){
       if(entry.retryable&&!entry.identity)start(entry)
     }
@@ -142,6 +156,6 @@ export function createWebSessions(send,render,options) {
     locked=true
     closeAll()
   }
-  return {get,open,ensure,restore,foreground,online,close,closeAll,status,reconcile,lock,
+  return {get,open,ensure,restore,foreground,offline,online,close,closeAll,status,reconcile,lock,
     get count(){return [...pages.values()].filter(p=>p.identity).length}}
 }

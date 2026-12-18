@@ -29,7 +29,7 @@ public static partial class Groups
 
         static string ProfileRows=>$"""
             SELECT m.id,c.id,c.version,m.stamp,
-                c.name IN ('',c.phone),
+                {Workspace.MissingName},
                 c.avatar IS NULL AND coalesce(p.avatar_data,'')='' AND NOT EXISTS(
                     SELECT 1 FROM crm_history h WHERE h.customer=c.id AND h.verb='更换头像'),
                 m.identity,m.phone

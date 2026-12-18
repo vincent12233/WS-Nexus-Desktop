@@ -29,7 +29,7 @@ class Portraits(Handler):
                 self.send_response(429)
                 self.end_headers()
                 return
-            data = json.dumps({"id": peer}).encode()
+            data = json.dumps({"id": peer, **getattr(mock, "profile", {})}).encode()
         else:
             avatar = mock.avatars[peer] if hasattr(mock, "avatars") else mock.avatar
             if isinstance(avatar, bytes):

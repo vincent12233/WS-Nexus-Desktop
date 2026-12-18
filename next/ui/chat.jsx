@@ -539,7 +539,7 @@ function SyncSummary({account,connections,login,notify,go,expandScope}) {
   const [open,setOpen]=useState(false)
   const matches=r=>r.role==='assistant'&&(!account||r.account===account)
   const rows=connections.rows.filter(matches),errors=connections.errors.filter(matches)
-  const attention=rows.some(r=>r.canRetryArchive||r.historySync==='unsupported')
+  const attention=rows.some(r=>r.historySync!=='scheduled'&&(r.canRetryArchive||r.historySync==='unsupported'))
   const paused=rows.some(r=>r.phase==='reconnecting'||r.archiveWaiting)
   const limited=rows.some(r=>r.archiveLimited)
   const history=rows.some(r=>r.historyQueued>0||['requested','accepted','retrying'].includes(r.historySync)||r.recovering)

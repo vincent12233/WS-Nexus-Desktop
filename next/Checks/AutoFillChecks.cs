@@ -31,25 +31,41 @@ public static class AutoFillChecks
     {
         internal readonly List<JsonElement> Pages=[];
         internal string Answer="[1]";
+        internal string Destination="https://api.teamorouter.com/v1/chat/completions";
+        internal string Secret=Key;
         internal HttpStatusCode Status=HttpStatusCode.OK;
         internal CancellationToken Pending;
         internal TaskCompletionSource? Gate;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
-            Check(request.Method==HttpMethod.Post && request.RequestUri?.AbsoluteUri=="https://api.teamorouter.com/v1/chat/completions"
-                && request.Headers.Authorization?.ToString()=="Bearer "+Key,"限定服务商、路径及本次密钥");
+            Check(request.Method==HttpMethod.Post && request.RequestUri?.AbsoluteUri==Destination &&
+                request.Headers.Authorization?.ToString()==(Secret==""?null:"Bearer "+Secret),"限定服务商、路径及本次密钥");
             var body=await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
-            var messages=body.GetProperty("messages");
-            Check(body.Text("model")==Model && messages.GetArrayLength()==2 && messages[0].Text("role")=="system"
-                && messages[1].Text("role")=="user" && !body.GetRawText().Contains(Key),"模型与提交范围");
-            var page=JsonSerializer.Deserialize<JsonElement>(messages[1].Text("content",60000));
+            Check(body.Text("model")==Model && (Secret=="" || !body.GetRawText().Contains(Secret)),"模型与提交范围");
+            bool responses=Destination.EndsWith("/responses",StringComparison.Ordinal);
+            JsonElement page;
+            if(responses)
+            {
+                Check(body.GetProperty("store").ValueKind==JsonValueKind.False && body.Text("instructions",4000)!="","OpenAI 请求不保存");
+                page=JsonSerializer.Deserialize<JsonElement>(body.Text("input",60000));
+            }
+            else
+            {
+                var messages=body.GetProperty("messages");
+                Check(messages.GetArrayLength()==2 && messages[0].Text("role")=="system"
+                    && messages[1].Text("role")=="user","仅发送模型指令和待核对的问答");
+                page=JsonSerializer.Deserialize<JsonElement>(messages[1].Text("content",60000));
+            }
             Check(page.GetArrayLength() is >=1 and <=12 && page.EnumerateArray().All(p=>
                 p.EnumerateObject().Count()==4 && p.Text("question",500)!="" && p.Text("answer",700)!=""
                 && p.Text("field")!="" && p.Text("value")!=""),"只发送问答和候选，不发送客户属性及内部编号");
             Pages.Add(page);
             Pending=ct;
             if(Gate!=null)await Gate.Task.WaitAsync(ct);
+            if(responses)return new HttpResponseMessage(Status){Content=JsonContent.Create(new {
+                status="completed",output=new[]{new {type="message",role="assistant",content=new[]{new {type="output_text",text=Answer}}}}
+            })};
             return new HttpResponseMessage(Status){Content=JsonContent.Create(new {
                 choices=new[]{new {finish_reason="stop",message=new {role="assistant",content=Answer}}}
             })};
@@ -68,7 +84,7 @@ public static class AutoFillChecks
         JsonElement Auto(object args)
         {
             var data=JsonSerializer.SerializeToElement(client.Run(db,"model.auto",JsonSerializer.SerializeToElement(args)));
-            Check(!data.GetRawText().Contains(Key),"状态泄露密钥");
+            Check(!data.GetRawText().Contains(Key) && (fake.Secret=="" || !data.GetRawText().Contains(fake.Secret)),"状态泄露密钥");
             return data;
         }
         JsonElement State()=>Auto(new {op="status"}).GetProperty("job");
@@ -237,5 +253,57 @@ public static class AutoFillChecks
             sql.Id("SELECT count(*) FROM ws_activity WHERE instr(verb||detail,$p0)",Key)==0 &&
             sql.Id("SELECT count(*) FROM as_fact WHERE instr(reason||suggestion||coalesce(chosen,''),$p0)",Key)==0,
             "锁定后无任务，助手记录、活动及补档依据不持久化密钥");
+
+        // A route is part of the grant, not an independent parameter supplied after preview.
+        JsonElement Plan(string provider,int port=0)=>Auto(new {op="preview",account="C",generation=0,model=Model,
+            provider,port,history=true,fill=true,limit=1});
+        JsonElement Begin(JsonElement grant,string provider,int port,string secret,string confirmHost="")=>
+            Auto(new {op="start",token=grant.Text("token"),provider,port,secret,confirmHost,confirm=true,confirmFill=true}).GetProperty("job");
+        int number=41;
+        foreach(var (provider,port,secret,url) in new[]{
+            ("local",11434,"","http://127.0.0.1:11434/v1/chat/completions"),
+            ("OpenAI",0,"sk-synthetic-openai","https://api.openai.com/v1/responses"),
+            ("DeepSeek",0,"sk-synthetic-deepseek","https://api.deepseek.com/chat/completions"),
+            ("Gemini",0,"AIzaSyntheticGemini","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
+            ("Groq",0,"gsk_synthetic-groq","https://api.groq.com/openai/v1/chat/completions")
+        })
+        {
+            int thread=Contact(number++,"C");
+            Pair(thread,"Which city?","Delhi");
+            A("authorize",new {account="C",archive=true,model=true});
+            int before=fake.Pages.Count;
+            fake.Destination=url;
+            fake.Secret=secret;
+            Reject(()=>Plan("custom.invalid"),"未列入名单的模型");
+            Reject(()=>Plan("local",65536),"本机端口越界");
+            Reject(()=>Plan("OpenAI",11434),"在线服务不能指定本机端口");
+            var grant=Plan(provider,port);
+            string host=new Uri(url).Authority;
+            Check(grant.Text("provider")==provider && grant.Int("port",-1)==port && grant.Text("host")==host,"预览实际目的地");
+            Reject(()=>Start(grant.Text("token")),"预览后不能切换到默认服务商");
+            if(provider=="local")
+            {
+                Reject(()=>Begin(grant,provider,port,Key),"本机调用禁止传密钥");
+                Reject(()=>Begin(grant,provider,port+1,""),"预览后更换端口");
+            }
+            else
+            {
+                Reject(()=>Begin(grant,provider,port,secret,"other.invalid"),"密钥发往错误地址");
+                if(provider is "OpenAI" or "DeepSeek")
+                    Reject(()=>Begin(grant,provider,port,secret),"未确认无法区分服务商的密钥");
+            }
+            Check(before==fake.Pages.Count,"预览及拒绝启动不发送问答");
+            var started=Begin(grant,provider,port,secret,host);
+            done=Pump();
+            Check(started.Text("host")==host && done.Text("provider")==provider && done.Int("port",-1)==port &&
+                done.Text("host")==host && done.Int("requests")==1 && done.Int("filled")==1 && fake.Pages.Count==before+1,"指定模型按授权补空");
+            string prefix=provider=="local"?"本机模型 / ":provider+" 在线 / ";
+            Check(sql.Id("SELECT count(*) FROM as_request WHERE thread=$p0 AND model=$p1",thread,prefix+Model)==1 &&
+                sql.Id("SELECT count(*) FROM as_fact f JOIN ws_message m ON f.message=m.id WHERE m.thread=$p0 AND instr(f.reason,$p1)>0",thread,prefix+Model)==1,
+                "助手及问答证据保留实际服务商");
+            if(secret!="")Check(sql.Id("SELECT count(*) FROM as_request WHERE instr(model||prompt||context||answer||ticket,$p0)",secret)==0 &&
+                sql.Id("SELECT count(*) FROM ws_activity WHERE instr(verb||detail,$p0)",secret)==0,"不持久化在线密钥");
+            client.Stop();
+        }
     }
 }

@@ -24,7 +24,7 @@ public static class Desk
 
     public static object Run(SqliteConnection db,string action,JsonElement args) => Run(db,action,args,0);
 
-    internal static object Run(SqliteConnection db,string action,JsonElement args,int sweepRevision)
+    internal static object Run(SqliteConnection db,string action,JsonElement args,int sweepRevision,string? modelAccount=null)
     {
         var sql=new ModuleDb(db);
         return action switch
@@ -44,7 +44,7 @@ public static class Desk
             "desk.options" => sql.Rows("SELECT options,revision FROM desk_options WHERE id=1",
                 r=>new { options=JsonSerializer.Deserialize<JsonElement>(r.GetString(0)), revision=r.GetInt64(1) }).Single(),
             "desk.save" => Save(sql,args),
-            "desk.version" => new { version=sql.Id("PRAGMA data_version"),sweepRevision,
+            "desk.version" => new { version=sql.Id("PRAGMA data_version"),sweepRevision,modelAccount,
                 changes=args.Flag("export") ? sql.Id("SELECT total_changes()") : 0 },
             "desk.reviews" => Reviews(sql,args),
             "desk.alerts" => Alerts(sql),

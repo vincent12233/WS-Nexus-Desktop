@@ -11,9 +11,11 @@ public static partial class Assistant
     sealed record AutoPair(string Question,string Answer,string Field,string Value);
     sealed record AutoPage(int Thread,int After,string Proof,AutoPair[] Pairs,[property:JsonIgnore] Fact[] Facts);
 
-    static bool SensitivePair(Fact f)
+    static bool SensitivePair(Fact f)=>SensitiveText(f.questionText+"\n"+f.body);
+
+    static bool SensitiveText(string value)
     {
-        var text=(f.questionText+"\n"+f.body).Normalize(NormalizationForm.FormKC);
+        var text=value.Normalize(NormalizationForm.FormKC);
         // Includes separated and non-ASCII digits. Ages and durations can use up to three.
         return text.Count(char.IsNumber)>3 || Regex.IsMatch(text,
             @"[@:/\\_=]|https?|www\.|\b(?:otp|pin|password|passcode|api ?key|token|bearer|secret)\b|sk-|gsk-|AIza|验证码|密码|口令|密钥|私钥|पासवर्ड|ओटीपी",
@@ -53,7 +55,7 @@ public static partial class Assistant
     }
 
     // The caller re-reads this page and checks its proof in the same transaction before saving.
-    static (int filled,int batch) SaveAuto(ModuleDb sql,AutoPage page,string model,int[] selected,bool fill)
+    static (int filled,int batch) SaveAuto(ModuleDb sql,AutoPage page,string name,int[] selected,bool fill)
     {
         var facts=page.Facts;
         var account=facts[0].account;
@@ -70,7 +72,7 @@ public static partial class Assistant
         int batch=write.Length>0?NewFillBatch(sql,write):0;
         string result=$"模型确认 {confirmed.Length} 项，"+(batch==0?"未自动写入。":$"已自动补空 {write.Length} 项，批次 #{batch}。");
         var reply=new Result(result,fields,confirmed.Select(f=>Index(f.message)).ToArray());
-        var name="TeamoRouter 在线 / "+model;
+        string provider=RemoteProvider(name) is { } remote?remote.Name+" 在线":"本机";
         var request=sql.Id("""
             INSERT INTO as_request(thread,account,mode,prompt,context,answer,status,model)
             VALUES($p0,$p1,'资料提取','自动核对多语言私聊问答',$p2,$p3,'已转核对',$p4) RETURNING id
@@ -80,7 +82,7 @@ public static partial class Assistant
         foreach(var f in facts)
         {
             string decision=write.Contains(f)?$"自动补空 #{batch}":confirmed.Contains(f)?"模型确认，待人工核对":"模型未确认，待人工核对";
-            string tag=$" · TeamoRouter 在线请求 #{request} · 标注模型 {name} · {decision}";
+            string tag=$" · {provider}请求 #{request} · 标注模型 {name} · {decision}";
             sql.Exec("UPDATE as_fact SET reason=reason||$p1 WHERE id=$p0",f.id,tag);
         }
         if(batch>0)WriteFill(sql,batch,write,false);

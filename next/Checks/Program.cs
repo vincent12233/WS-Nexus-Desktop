@@ -86,6 +86,7 @@ try
     PackageFeedChecks.Run().GetAwaiter().GetResult();
     using (var db = DesktopSession.Connect(Path.Combine(root,"online-model.db"),secret,true)) OnlineModelChecks.Run(db);
     using (var db = DesktopSession.Connect(Path.Combine(root,"auto-model.db"),secret,true)) AutoFillChecks.Run(db);
+    using (var db = DesktopSession.Connect(Path.Combine(root,"inbox-model.db"),secret,true)) InboxAiChecks.Run(db);
     SpreadsheetChecks.Run();
     WahaClientChecks.Run().GetAwaiter().GetResult();
     WahaRoomChecks.Run().GetAwaiter().GetResult();

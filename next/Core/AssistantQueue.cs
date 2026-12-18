@@ -18,6 +18,8 @@ public static partial class Assistant
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? Reviewed { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public InboxAdvice? Advice { get; init; }
     }
     record Suggestion(int question,int reply,string field,string value);
 
@@ -284,6 +286,9 @@ public static partial class Assistant
             Workspace.RequireWritable(sql,thread);
             if(PrivateIdentity(sql,thread,item.account)!=source.Identity)
                 throw new InvalidOperationException("原会话或助理绑定已变更，请重新核对。");
+            if(source.Advice!=null && op is ("approve" or "apply") && (source.Lines.Count!=1 ||
+                sql.Id("SELECT last_message FROM ws_thread WHERE id=$p0",thread)!=source.Lines[0].Id))
+                throw new InvalidOperationException("会话已有新消息，这条来信建议已过期。请核对最新消息。");
             if(item.mode=="翻译") RequireDirection(sql,item.account,source.Lines.FirstOrDefault()?.Outgoing??true);
             if(source.Lines.Count>0 && !Originals(sql,thread,ids:source.Lines.Select(m=>m.Id).ToArray())
                 .AsEnumerable().Reverse().SequenceEqual(source.Lines))

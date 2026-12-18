@@ -973,7 +973,7 @@ function Requests(props) {
     } catch(e) {notify(e.message)} finally {setBusy(false)}
   }
   return <section class="as-history">
-    <header><h2><History/>{filters.requestId?'翻译请求 #'+filters.requestId:filters.queue?'全部任务':'最近对话'}</h2>
+    <header><h2><History/>{filters.requestId?(props.target?.mode==='回复建议'?'回复建议 #':'翻译请求 #')+filters.requestId:filters.queue?'全部任务':'最近对话'}</h2>
       <button class="link" onClick={()=>filter({queue:!filters.queue&&!filters.requestId})}>{filters.queue||filters.requestId?'返回最近对话':'全部助手任务'}</button></header>
     {filters.queue&&<div class="toolbar">
       <input type="search" value={filters.query||''} placeholder="编号、客户、问题或模型" maxLength={100}
@@ -1059,7 +1059,7 @@ export function Assistant(props) {
   const localSettings={port,setPort,canModel:!props.demo&&!trial}
   const personal=privateModes.includes(mode)
   const threadId=personal?(target?.threadId||person||0):0
-  const requestId=mode==='翻译'&&target?.threadId===threadId?target.requestId:0
+  const requestId=['翻译','回复建议'].includes(mode)&&mode===target?.mode&&target.threadId===threadId?target.requestId:0
   const snapshot=useListThread(props,threadId)
   const row=snapshot?.contacts.find(x=>x.threadId===threadId)
   const auth=accounts?.find(x=>x.account===row?.account)

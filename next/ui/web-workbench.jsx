@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'preact/hooks'
 import {call} from './api.js'
-import {ArrowRight,CircleAlert,Contacts,Lock,Messages,Monitor,Radio,Review,RotateCcw,Search,Settings,User,Users,X} from './icons.js'
+import {ArrowRight,CircleAlert,Contacts,Lock,Messages,Monitor,Radio,Review,Robot,RotateCcw,Search,Settings,User,Users,X} from './icons.js'
 import {Modal} from './modules.jsx'
+import {AiAutomation} from './ai-automation.jsx'
 import {Authorize} from './assistant.jsx'
 import {ActiveConnections, DeviceImport} from './device.jsx'
 import {hideWeb, useWebChannel} from './web-channel.js'
@@ -222,6 +223,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
       </div>
       {side&&row&&<CustomerCheck key={row.code} {...{row,identity,ready,revision,openChat,go}} close={()=>setSide(false)}/>}
       {row&&<div class="wa-tools" role="navigation" aria-label="网页工具">
+        <button onClick={()=>dialog('ai')}><Robot/>AI 自动化</button>
         <button aria-pressed={side} onClick={()=>setSide(!side)}><User/>核对客户</button>
         <button onClick={()=>go('enrich',{tab:'pending',account:row.code})}><Contacts/>待关联</button>
         <button onClick={()=>go('enrich',{tab:'coverage',account:row.code})}><Review/>归档核对</button>
@@ -234,6 +236,9 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
       {connection?<span>{connection.phone&&<bdi>{connection.phone} · </bdi>}{paused(connection)?'请检查采集连接':limited(connection)?'当前只采集授权范围内的私聊':'按完整号码关联客户中心'}</span>:
         <span><CircleAlert/>当前未采集 · 网页登录不会启动采集</span>}
     </footer>}
+    {modal==='ai'&&row&&<Modal wide title={'AI 自动化 · 助理 '+row.code} close={close}>
+      <AiAutomation fixed initial={row.code} {...{go,openChat,refresh,revision}}/>
+    </Modal>}
     {modal==='capture'&&row&&<Capture {...{row,connection,errors,close,notify,go,refresh}}/>}
     {modal==='settings'&&row&&<Modal title={'网页版设置 · 助理 '+row.code} close={close}>
       <p class="wa-tip">网页由 WhatsApp 提供，登录状态和网页缓存由 WebView2 保存在当前 Windows 用户目录，独立于加密资料库。返回会话会关闭网页并保留登录。</p>

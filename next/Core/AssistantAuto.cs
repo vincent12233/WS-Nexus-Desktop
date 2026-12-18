@@ -16,10 +16,10 @@ public static partial class Assistant
 
     internal sealed partial class LocalModel
     {
-        static readonly Provider AutoProvider=Providers.Single(p=>p.Name=="TeamoRouter");
-        sealed class RunState(AutoGrant plan,string secret,FileStream owner)
+        sealed class RunState(AutoGrant plan,Endpoint target,string secret,FileStream owner)
         {
             public readonly AutoGrant Plan=plan;
+            public readonly Endpoint Target=target;
             public readonly string Id=Guid.NewGuid().ToString("N");
             public string Key=secret,Phase="scanning",Error="";
             public int Scanned,Requests,Confirmed,Filled,LastBatch;
@@ -53,9 +53,10 @@ public static partial class Assistant
             }
         }
 
-        AutoGrant? preview;
+        (AutoGrant Plan,Endpoint Target)? preview;
         RunState? active;
-        public bool HasWork=>active?.Active==true;
+        public string? ActiveAccount=>inbox is {Active:true}?inbox.Plan.Account:active is {Active:true}?active.Plan.Account:null;
+        public bool HasWork=>ActiveAccount!=null;
         public int Revision { get; private set; }
 
         void StopAuto()
@@ -80,13 +81,17 @@ public static partial class Assistant
 
         // A revoke followed by a re-grant also retires the old approval.
         static bool Valid(ModuleDb sql,AutoGrant grant,long since) =>
-            Authorization(sql,grant.Account,grant.Generation)==grant.Revision && sql.Id("""
+            Valid(sql,grant.Account,grant.Generation,grant.Revision,since);
+
+        static bool Valid(ModuleDb sql,string account,int generation,long revision,long since) =>
+            Authorization(sql,account,generation)==revision && sql.Id("""
                 SELECT 1 FROM ws_activity WHERE id>$p0 AND verb IN ('关闭私聊归档','更新助理授权')
                 AND detail=$p1 LIMIT 1
-                """,since,"助理 "+grant.Account)==0;
+                """,since,"助理 "+account)==0;
 
         object State()=>new {job=active is not { } run?null:new {
             id=run.Id,account=run.Plan.Account,model=run.Plan.Model,history=run.Plan.History,
+            provider=run.Target.Name,port=run.Target.Port,host=run.Target.Host,
             watch=run.Plan.Watch,fill=run.Plan.Fill,limit=run.Plan.Limit,phase=run.Phase,
             scanned=run.Scanned,requests=run.Requests,confirmed=run.Confirmed,filled=run.Filled,
             lastBatch=run.LastBatch,error=run.Error
@@ -104,10 +109,11 @@ public static partial class Assistant
                 preview=null;
                 return State();
             }
-            if(HasWork)throw new InvalidOperationException("请先暂停正在运行的自动补档。");
+            if(active?.Active==true)throw new InvalidOperationException("请先暂停正在运行的自动补档。");
             if(op=="preview")
             {
                 preview=null;
+                var target=Route(args);
                 string account=Required(args.Text("account",30)),name=args.Text("model",100);
                 int generation=args.Int("generation",-1),limit=args.Int("limit");
                 bool history=args.Flag("history"),watch=args.Flag("watch");
@@ -127,27 +133,28 @@ public static partial class Assistant
                         plan.Scope.Add(row.identity);
                         messages+=row.count;
                     }
-                preview=plan;
-                return new {token=plan.Token,account,model=name,history,watch,fill=plan.Fill,limit,host=AutoProvider.Host,
+                preview=(plan,target);
+                return new {token=plan.Token,account,model=name,history,watch,fill=plan.Fill,limit,
+                    provider=target.Name,port=target.Port,host=target.Host,
                     messages,threads=plan.Scope.Count};
             }
             if(op!="start")throw new ArgumentException("请选择自动补档操作。");
-            if(preview is not { } grant || grant.Token!=args.Text("token",32) || grant.Expires<Environment.TickCount64 ||
-                !args.Flag("confirm") || grant.Fill!=args.Flag("confirmFill"))
+            if(preview is not { } pending || pending.Plan.Token!=args.Text("token",32) || pending.Plan.Expires<Environment.TickCount64 ||
+                !args.Flag("confirm") || pending.Plan.Fill!=args.Flag("confirmFill") || pending.Target!=Route(args))
                 throw new InvalidOperationException("请重新预览，确认本次调用范围、费用与补档方式。");
             if(job!=null)throw new InvalidOperationException("请先完成当前模型操作。");
-            string key=args.Text("secret",256);
-            AutoProvider.CheckKey(key,"");
+            var grant=pending.Plan;
+            string key=pending.Target.Key(args);
             var owner=ModelLease(db,".model-auto");
             try
             {
                 using var tx=db.BeginTransaction();
                 var sql=new ModuleDb(db,tx);
                 if(!Valid(sql,grant,grant.Activity))throw new InvalidOperationException("授权已变化，请重新核对。");
-                sql.Log("开启多语言补档",$"助理 {grant.Account} · TeamoRouter / {grant.Model} · 最多 {grant.Limit} 次 · "+
+                sql.Log("开启多语言补档",$"助理 {grant.Account} · {pending.Target.Prefix}{grant.Model} · 最多 {grant.Limit} 次 · "+
                     (grant.History?"含已有私聊":"仅新增")+(grant.Watch?" · 持续检查":"")+(grant.Fill?" · 仅补空白":" · 只核对"));
                 tx.Commit();
-                active=new(grant,key,owner);
+                active=new(grant,pending.Target,key,owner);
                 preview=null;
             }
             catch { owner.Dispose(); throw; }
@@ -156,7 +163,7 @@ public static partial class Assistant
 
 
         // One serial owner of the SQLite connection. Only the bounded text payload goes to HTTP.
-        public void Pump(SqliteConnection db)
+        void PumpAuto(SqliteConnection db)
         {
             if(active is not {Active:true} run || Environment.TickCount64<run.Due)return;
             try
@@ -190,7 +197,7 @@ public static partial class Assistant
                 do
                 {
                     if(run.Local<run.Through)Scan(db,run);
-                    else if(job!=null || DispatchPage(db,run))break;
+                    else if(job!=null || inbox?.Reply!=null || DispatchPage(db,run))break;
                 } while(run.Active && run.After<run.Through && Environment.TickCount64<until);
             }
             catch(Exception)
@@ -262,7 +269,7 @@ public static partial class Assistant
             string text=JsonSerializer.Serialize(page.Pairs.Select(p=>new {
                 question=p.Question,answer=p.Answer,field=p.Field,value=p.Value
             }));
-            var file=new Exchange(ExchangeFormat,"","资料提取",AutoProvider.Prefix+run.Plan.Model,"","","","",[]);
+            var file=new Exchange(ExchangeFormat,"","资料提取",run.Target.Prefix+run.Plan.Model,"","","","",[]);
             var input=new Input(file,Instructions,text,[],null);
             run.Lease=ModelLease(db);
             run.Cancel=new CancellationTokenSource(TimeSpan.FromSeconds(120));
@@ -271,7 +278,7 @@ public static partial class Assistant
             run.Page=page;
             run.Phase="sending";
             run.Requests++;
-            run.Reply=Send(0,input,run.Key,run.Cancel.Token,AutoProvider);
+            run.Reply=Send(run.Target.Port,input,run.Key,run.Cancel.Token,run.Target.Provider);
             return true;
         }
 
@@ -293,7 +300,7 @@ public static partial class Assistant
             Recheck(sql,run);
             var page=Current(sql,run);
             if(page==null || page.Proof!=run.Page.Proof)throw new InvalidOperationException();
-            var (filled,batch)=SaveAuto(sql,page,run.Plan.Model,selected,run.Plan.Fill);
+            var (filled,batch)=SaveAuto(sql,page,run.Target.Prefix+run.Plan.Model,selected,run.Plan.Fill);
             tx.Commit();
             run.After=page.After;
             run.Confirmed+=selected.Length;

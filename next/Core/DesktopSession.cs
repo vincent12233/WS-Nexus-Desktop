@@ -262,8 +262,9 @@ public sealed class DesktopSession : IDisposable
                     cmd.ExecuteNonQuery();
                     return new { };
                 }
+            case "model.inbox":
             case "model.auto":
-                if(usage==null)throw new InvalidOperationException("多语言自动补档仅限桌面版加密工作区。");
+                if(usage==null)throw new InvalidOperationException("多语言自动补档和来信助手仅限桌面版加密工作区。");
                 var task=model.Run(db,action,args);
                 if(model.HasWork)receiver??=new Timer(Pump,null,100,200);
                 return task;
@@ -296,7 +297,7 @@ public sealed class DesktopSession : IDisposable
                 else device.StopAccount(db,code);
             }),
             "assistant" => Assistant.Run(db,action,args),
-            "desk" => Desk.Run(db,action,args,sweeps.Revision+model.Revision),
+            "desk" => Desk.Run(db,action,args,sweeps.Revision+model.Revision,model.ActiveAccount),
             "analytics" => Analytics.Run(db,action,args),
             "mixed" => MixedImport.Run(db,action,args),
             "automation" => Automation.Run(db,action,args),

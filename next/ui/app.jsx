@@ -42,7 +42,7 @@ const pages = {
   review:[Review,'资料核对',ReviewQueue,'待核对 审核历史 人工核对 证据'],
   enrich:[Files,'智能补档',Enrich,'补档建议 待关联 建议审核 身份待关联 采集 导入私聊'],
   assistant:[Languages,'助手与翻译',Assistant,'AI问答 会话翻译 AI GPT 语言 草稿'],
-  automation:[Robot,'自动化中心',Automation,'接收诊断 自动规则 接收核对 连续序号 缺号 接收批次 模板 后台任务'],
+  automation:[Robot,'自动化中心',Automation,'接收诊断 自动规则 AI 自动化 来信助手 多语言补档 接收核对 连续序号 缺号 接收批次 模板 后台任务'],
   governance:[Shield,'数据治理',Governance,'异常处理 重复合并 客户导入 封存 待复核 批次'],
   maintenance:[Vault,'数据中心',Maintenance,'加密备份 恢复 数据维护 换机 日志 清理 健康检查'],
   accounts:[Radio,'账号管理',Accounts,'账号授权 排除范围 系统设置 账号与授权 全局排除 接收']
@@ -111,6 +111,7 @@ function canSynchronize(){
 
 function Workbench({initial, preferences, dataVersion, demo, empty, lock, appearance, setAppearance}) {
   const [data,setData]=useState(initial)
+  const [modelAccount,setModelAccount]=useState(null)
   const [connections,setConnections]=useState({rows:[],errors:[]})
   const [revision,bump]=useState(0)
   const [peerRevision,peerChanged]=useState(0)
@@ -329,6 +330,7 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
         // data_version only changes for commits from a different connection.
         const state=demo&&initial!==true?{version,sweepRevision}:await call('desk.version')
         const current=state.version
+        if(live)setModelAccount(state.modelAccount||null)
         if(state.sweepRevision!==sweepRevision){
           sweepRevision=state.sweepRevision
           background=true
@@ -474,6 +476,8 @@ function Workbench({initial, preferences, dataVersion, demo, empty, lock, appear
           </select>
         </label>
         {page!=='home'&&page!=='phone'&&<button class="icon dock-button" aria-pressed={!!options.dock} title="客户资料分屏" aria-label="客户资料分屏" onClick={toggleDock}><Layout/></button>}
+        {modelAccount&&<button class="device-indicator" title="AI 任务运行中 · 查看或暂停" aria-label="查看运行中的 AI 任务"
+          onClick={()=>go('automation',{tab:'ai',account:modelAccount})}><Robot/>AI</button>}
         {(connections.rows.length>0||connections.errors.length>0)&&
           <button class={'device-indicator'+(connections.errors.length?' attention':'')} title="查看在线连接" aria-label="查看在线连接"
             onClick={()=>go('accounts')}><Radio/>{connections.errors.length?'需核对':connections.rows.length}</button>}

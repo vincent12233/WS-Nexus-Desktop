@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { call, trial } from './api.js'
 import { Page, Tabs, Modal, Pager, Empty, downloadFile } from './modules.jsx'
 import { Robot, Search, RotateCcw, FileUp } from './icons.js'
+import { AiAutomation } from './ai-automation.jsx'
 import './automation.css'
 
 const name = code => code ? '助理 '+code : '监控号'
@@ -9,7 +10,7 @@ const channels = {directory:'本地目录',file:'手选文件',packet:'事件包
 const skipReason = row=>row.channel==='waha'?(row.account?'可能含重复或无法解析的消息':'可能含重复、暂停或无变化的群组资料'):
   !row.account?'可能为重复或未发生变化的群事件':'重复记录或排除号码'
 const request = (method,args={}) => call('automation.'+method,args)
-const panelKeys = ['rules','feeds','sync','filing','batches','history','suggestions','templates']
+const panelKeys = ['rules','ai','feeds','sync','filing','batches','history','suggestions','templates']
 const initial = {rules:[],feeds:[],seats:[],segments:[],background:false,failed:0}
 const blank = {rows:[],total:0}
 const due = days => days===0?'当天':days+' 天后'
@@ -290,7 +291,7 @@ function RetryQueue({plan,close,changed,active}) {
   </Modal>
 }
 
-export function Automation({active=true,revision,refresh,notify,go,target,demo}) {
+export function Automation({active=true,revision,refresh,notify,go,target,demo,openChat}) {
   const [tab,setTab]=useState('rules')
   const [info,setInfo]=useState(initial)
   const [result,setResult]=useState(blank)
@@ -306,7 +307,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo})
     query({...params,...change,offset:0})
   }
   const close=()=>{if(!busy){show(null);setError('')}}
-  useEffect(()=>{if(target?.tab&&panelKeys.includes(target.tab)) open(target.tab,target)},[target])
+  useEffect(()=>{if(target?.tab&&panelKeys.includes(target.tab)&&!(target.tab==='ai'&&(demo||trial))) open(target.tab,target)},[target])
   useEffect(()=>{
     if(!active) return
     let live=true
@@ -314,7 +315,7 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo})
     return ()=>{live=false}
   },[active,revision,nonce])
   useEffect(()=>{
-    if (!active||tab==='rules'||tab==='feeds'||tab==='suggestions'&&!info.suggest) return
+    if (!active||tab==='ai'||tab==='rules'||tab==='feeds'||tab==='suggestions'&&!info.suggest) return
     let live=true
     const timer=setTimeout(()=>request(tab,tab==='sync'?{...params,detail:true}:params).then(data=>{
       if(!live)return
@@ -393,15 +394,16 @@ export function Automation({active=true,revision,refresh,notify,go,target,demo})
   const gapSource=gapAccount&&result.rows.find(r=>r.stream===dialog.stream)
   const field=(key,label,attrs={})=><label class="field">{label}<input required {...attrs} value={dialog[key]??''} onInput={e=>show({...dialog,[key]:e.currentTarget.value})}/></label>
   const errorLine=error&&<p role="alert" class="attention">{error}</p>
-  return <Page class="automation" title="自动化中心" icon={Robot} subtitle={info.background?'后台执行已开启':'后台执行已暂停'}
+  return <Page class="automation" title="自动化中心" icon={Robot} subtitle={tab==='ai'?'模型任务单独授权':info.background?'后台执行已开启':'后台执行已暂停'}
     actions={<>
       <button class="icon" aria-label="刷新自动化中心" onClick={()=>reload(n=>n+1)}><RotateCcw/></button>
-      <button class="btn" disabled={busy} onClick={()=>run('config',{background:!info.background})}>{info.background?'暂停后台':'恢复后台'}</button>
+      {tab!=='ai'&&<button class="btn" disabled={busy} onClick={()=>run('config',{background:!info.background})}>{info.background?'暂停后台':'恢复后台'}</button>}
       {tab==='rules'&&<button class="btn primary" disabled={busy} onClick={()=>show({method:'rule',days:1,segment:info.segments[0]})}>新建规则</button>}
     </>}>
-    <Tabs items={[[ 'rules','规则管理'],['feeds','本地接收'],['batches','处理批次',info.failed||null],['sync','接收诊断'],['history','执行历史'],['suggestions','助理建议'],['templates','跟进模板']]}
+    <Tabs items={[[ 'rules','规则管理'],...(!demo&&!trial?[[ 'ai','AI 自动化']]:[]),['feeds','本地接收'],['batches','处理批次',info.failed||null],['sync','接收诊断'],['history','执行历史'],['suggestions','助理建议'],['templates','跟进模板']]}
       value={tab==='filing'?'sync':tab} onChange={key=>open(key,key==='batches'?{current:true}:{})}/>
     {!dialog&&errorLine}
+    {tab==='ai'&&active&&!demo&&!trial&&<AiAutomation key={(params.account||'')+'/'+nonce} initial={params.account} {...{go,openChat,refresh,revision}}/>}
     {tab==='rules'&&<>
       <div class="automation-note"><span>同一规则对每位客户只创建一次跟进。群事件和阅读回执按来源分别处理。</span>
         <button class="link" onClick={()=>open('history')}>查看执行历史</button></div>

@@ -68,6 +68,7 @@ public static partial class Assistant
 
         public void Stop()
         {
+            StopInbox();
             StopAuto();
             StopSingle();
         }
@@ -111,6 +112,7 @@ public static partial class Assistant
 
         public object Run(SqliteConnection db,string action,JsonElement args)
         {
+            if(action=="model.inbox") return Inbox(db,args);
             if(action=="model.auto") return Automatic(db,args);
             if(action=="model.providers") return Providers.Select(p=>new {name=p.Name,host=p.Host});
             if(action=="model.preview")

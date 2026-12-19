@@ -41,7 +41,7 @@ public static partial class Assistant
             if((f.message<=plan.Through || f.question<=plan.Through) && !plan.Scope.Contains((f.thread,f.customer,f.phone)))continue;
             var grant=permissions[f.thread];
             if(!grant.archive || !grant.model || conflicts.Contains((f.customer,f.field)) ||
-                CheckCandidate(sql,f,grant)!="" || SensitivePair(f) || !ExplicitPair(f.field,f.questionText,f.body))continue;
+                !AutomaticCandidate(sql,f,grant))continue;
             if(page.Count>0 && f.thread!=page[0].thread)break;
             page.Add(f);
             if(page.Count==12)break;

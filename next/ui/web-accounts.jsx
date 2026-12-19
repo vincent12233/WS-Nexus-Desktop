@@ -53,11 +53,11 @@ export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,
           onDrop={e=>{e.preventDefault();if(drag.current)move(drag.current,r.code);drag.current=null}}
           onContextMenu={e=>{e.preventDefault();edit(r)}}>
           <button class="wa-account" aria-label={'切换到助理 '+r.code} aria-pressed={r===row}
-            title={title(r)+' · '+r.code+' · '+status+(issue?' · '+issue.error:'')} onClick={()=>{search('');choose(r)}}>
+            title={title(r)+' · '+r.code+' · '+status+(issue?' · '+issue:'')} onClick={()=>{search('');choose(r)}}>
             <AccountAvatar row={r}/>
             <span class="wa-who"><strong>{r.pinned&&<Pin/>}{title(r)}</strong>
               <small><span class={status==='已登录'?'wa-online':''}>{status}</span>{r.phoneTail?' · '+r.phoneTail:r.alias||r.nickname?' · '+r.code:''}</small>
-              {issue&&<small class="wa-issue">采集已停</small>}
+              {issue&&<small class="wa-issue">{issue}</small>}
             </span>
             {!!count&&<span class="wa-unread" title={(page?.unread!=null?'WhatsApp 未读 ':'已采集的未读会话 ')+count}>{count>99?'99+':count}</span>}
           </button>

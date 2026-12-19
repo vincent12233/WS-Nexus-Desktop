@@ -28,12 +28,48 @@ internal static class WhatsAppWeb
         var binding=FindBinding(sql,account,generation);
         if(binding==null)return null;
         var owner=(byte[])sql.Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
-        try
-        {
-            var context=JsonSerializer.SerializeToUtf8Bytes(new {purpose="whatsapp-web-v1",account,binding});
-            return Convert.ToHexString(HMACSHA256.HashData(owner,context));
-        }
+        try { return ProfileKey(owner,account,binding); }
         finally { CryptographicOperations.ZeroMemory(owner); }
+    }
+
+    static string ProfileKey(byte[] owner,string account,Binding binding)
+    {
+        var context=JsonSerializer.SerializeToUtf8Bytes(new {purpose="whatsapp-web-v1",account,binding});
+        return Convert.ToHexString(HMACSHA256.HashData(owner,context));
+    }
+
+    // One read snapshot and one workspace key for the native periodic check.
+    // Opening, placing and removal still verify the individual account directly.
+    internal static IReadOnlyDictionary<string,string> Profiles(SqliteConnection db,string[] accounts)
+    {
+        using var tx=db.BeginTransaction(deferred:true);
+        var sql=new ModuleDb(db,tx);
+        var rows=sql.Rows("""
+            SELECT code,generation,binding FROM maintenance_account
+            WHERE code IN (SELECT value FROM json_each($p0)) AND generation>0
+            AND role='assistant' AND binding<>'' AND transport<>'deleted' AND enabled=1 AND scope='all'
+            """,r=>(Account:r.GetString(0),Binding:new Binding(r.GetInt64(1),r.GetString(2))),JsonSerializer.Serialize(accounts));
+        var owner=(byte[])sql.Scalar("SELECT owner FROM maintenance_local WHERE id=1")!;
+        try { return rows.ToDictionary(r=>r.Account,r=>ProfileKey(owner,r.Account,r.Binding),StringComparer.Ordinal); }
+        finally { CryptographicOperations.ZeroMemory(owner); }
+    }
+
+    // A stopped receiver still owns its identity. Never disclose the other
+    // account or return a stored phone to the caller.
+    internal static object CheckOwner(SqliteConnection db,JsonElement args)
+    {
+        string account=args.Text("account",30);
+        int generation=args.Int("generation",-1);
+        using var tx=db.BeginTransaction(deferred:true);
+        var sql=new ModuleDb(db,tx);
+        if(FindBinding(sql,account,generation)==null || !args.TryGetProperty("phone",out var field) ||
+           field.ValueKind!=JsonValueKind.String || field.GetString() is not {Length:>=8 and <=16} phone ||
+           phone[0]!='+' || phone[1]=='0' || !phone[1..].All(char.IsAsciiDigit))throw Changed();
+        bool conflict=sql.Id("""
+            SELECT 1 FROM wa_identity WHERE (account=$p0 AND generation=$p1 AND phone<>$p2)
+                OR (phone=$p2 AND account<>$p0) LIMIT 1
+            """,account,generation,phone)!=0;
+        return new {conflict};
     }
 
     internal static object Phrases(SqliteConnection db,JsonElement args)
@@ -75,13 +111,29 @@ internal static class WhatsAppWeb
         using var tx=db.BeginTransaction(deferred:true);
         var sql=new ModuleDb(db,tx);
         if(FindBinding(sql,account,generation)==null)throw Changed();
+        bool details=args.Flag("details");
+        object Blocked(string reason)=>details?new {status="blocked",reason}:new {status="blocked"};
         if(sql.Id("SELECT 1 FROM wa_identity WHERE account=$p0 AND generation=$p1 AND phone=$p2",account,generation,phone)==1)
-            return new {status="blocked"};
+            return Blocked("self");
         int customer=Assistant.Customer(sql,phone);
         if(customer==0)
         {
-            if(!Assistant.UnmatchedNumber(sql,phone))return new {status="blocked"};
-            return new {status="waiting",portraitId=Workspace.WaitingPortraitId(sql,account,phone)};
+            if(!Assistant.UnmatchedNumber(sql,phone))
+            {
+                if(!details)return Blocked("ownership");
+                if(Maintenance.IsExcluded(sql,phone))return Blocked("excluded");
+                if(sql.Id("SELECT 1 FROM ws_customer WHERE phone=$p0 AND archived=0",phone)==0 &&
+                    sql.Id("SELECT 1 FROM ws_customer WHERE phone=$p0 AND archived=1",phone)==1)
+                    return Blocked("archived");
+                return Blocked("ownership");
+            }
+            long portraitId=Workspace.WaitingPortraitId(sql,account,phone);
+            if(!details)return new {status="waiting",portraitId};
+            long pending=sql.Id("""
+                SELECT count(*) FROM as_pending INDEXED BY as_waiting
+                WHERE phone=$p0 AND account=$p1 AND message IS NULL
+                """,phone,account);
+            return new {status="waiting",portraitId,pending};
         }
         return sql.Rows("""
             SELECT c.name,c.city,c.job,c.years,coalesce(t.id,0),c.version,

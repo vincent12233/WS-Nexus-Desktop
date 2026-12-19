@@ -808,7 +808,12 @@ public static partial class Workspace
             var group = Text(args, "group");
             if (id==0) throw new InvalidOperationException("请在客户中心或群组监控建档，私聊只能关联已有客户。");
             RequireEditable(id);
-            bool changedPhone = phone!="" && Int("SELECT count(*) FROM ws_customer WHERE id=$p0 AND phone=$p1",id,phone)==0;
+            // Preserve the same evidence of deliberate edits as the customer
+            // center, including fields cleared while correcting the phone.
+            var before=Rows("SELECT name,phone,job,city,years FROM ws_customer WHERE id=$p0",r=>
+                new Dictionary<string,string> {["name"]=r.GetString(0),["phone"]=r.GetString(1),
+                    ["job"]=r.GetString(2),["city"]=r.GetString(3),["years"]=r.GetString(4)},id).SingleOrDefault() ?? throw Changed();
+            bool changedPhone = phone!="" && before["phone"]!=phone;
             if (changedPhone && Maintenance.IsExcluded(data,phone)) throw new InvalidOperationException("此号码已被全局排除。");
             if (RunSql("""
                 UPDATE ws_customer SET name=$p0,phone=$p1,job=$p2,city=$p3,years=$p4,group_name=$p5,version=version+1
@@ -820,6 +825,10 @@ public static partial class Workspace
                 ON CONFLICT(customer) DO UPDATE SET raw_phone=excluded.raw_phone,
                     checked_phone=CASE WHEN $p2 THEN '' ELSE checked_phone END
                 """,id,raw,changedPhone||phone=="");
+            var after=new Dictionary<string,string> {["name"]=name,["phone"]=phone,["job"]=job,["city"]=city,["years"]=years};
+            var delta=after.Where(p=>p.Value!=before[p.Key]).ToDictionary(p=>p.Key,p=>new[]{before[p.Key],p.Value});
+            if(delta.Count>0)RunSql("INSERT INTO crm_history(customer,verb,detail) VALUES($p0,'工作台编辑资料',$p1)",
+                id,JsonSerializer.Serialize(delta));
             var threadId = OpenThread(id, account);
             if(changedPhone && Assistant.LinkPending(data,phone)>0)
                 version=Int("SELECT version FROM ws_customer WHERE id=$p0",id);

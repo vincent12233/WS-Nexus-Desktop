@@ -19,7 +19,7 @@ const offline={
   FAILED:'会话连接失败，请在本机 WAHA 中检查登录状态。'
 }
 
-export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAuthorization,quickGrant}) {
+export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAuthorization,quickGrant,webLogin}) {
   const account=row.code
   const seat=seatRole(row.role)
   const label=roleName(row.role)
@@ -55,6 +55,9 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   const scope=seat?{scope:'rooms',role:row.role}:{scope:range,peer:single?peer:'',media,includeArchived:direct}
   const op=useRef(null)
   const phase=progress.phase
+  const webConflict=webLogin&&me&&((config?.phone&&me!==config.phone)||(phase==='ready'&&me!==progress.phone))
+  const webInput=<label class="field">本人登录号码<input type="tel" required value={me} readOnly={!!webLogin?.phone||!webLogin&&!!config?.phone} autoComplete="off" placeholder="带 + 和国家区号"
+    maxLength={24} onInput={e=>{setMe(e.currentTarget.value.replace(/[ ()-]/g,''));allow(false);approve(false)}}/></label>
   const waiting=phase==='waiting'
   const busy=phase==='checking'||phase==='syncing'||phase==='loadingCode'||waiting
   function stop(){
@@ -73,7 +76,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
     let active=true
     call('device.info',access).then(info=>{
       if(!active)return
-      setMe(info.phone)
+      setMe(webLogin?webLogin.phone||'':info.phone)
       keep(fromChat||seat||info.transport==='device')
       configure(info.port?info:{...info,source:'default'})
       show({phase:'setup'})
@@ -128,6 +131,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
           return step(job,'code',{ticket:job.ticket,confirm:true})
         }
       }
+      if(action==='start'&&data.phone)webLogin?.confirm(data.phone)
       if(action==='start'&&data.phone)configure(current=>({...current,phone:data.phone}))
       if(action==='start'&&data.background){
         op.current=null
@@ -152,8 +156,9 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   function probe(event){
     event.preventDefault()
     const input=event.currentTarget.elements.namedItem('secret')
-    if(operation||!consent)return
-    const args={...access,manage:true,consent,...(direct?{me,...scope}:{port:Number(config.port),source:config.source,secret:input.value})}
+    if(operation||!consent||webConflict||webLogin&&!valid(me))return
+    if(webLogin&&!webLogin.current(me))return fail(new Error('网页登录已变化，请重新核对本人号码。'))
+    const args={...access,manage:true,consent,...(webLogin?{webPhone:me}:{}),...(direct?{me,...scope}:{port:Number(config.port),source:config.source,secret:input.value})}
     if(input)input.value=''
     const job=op.current={showPairing:simple&&consent}
     show({phase:'checking'})
@@ -192,9 +197,10 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
   }
   function start(){
     const job=op.current
-    if(!job||!confirm)return
+    if(!job||!confirm||webConflict)return
+    if(webLogin&&(!webLogin.current(me)||me!==progress.phone))return fail(new Error('网页登录已变化，请重新核对本人号码。'))
     show({...progress,phase:'syncing'})
-    step(job,'start',{ticket:job.ticket,confirm,...scope,interval,background,profileNames:!seat&&background&&profileNames,resume:canResume&&resume,...(canCollect?{portraits}:{}),
+    step(job,'start',{ticket:job.ticket,confirm,...(webLogin?{webPhone:me}:{}),...scope,interval,background,profileNames:!seat&&background&&profileNames,resume:canResume&&resume,...(canCollect?{portraits}:{}),
       liveEvents,suggestFill,fillWhenLinked:suggestFill&&!known&&fillWhenLinked,send,sendFiles:seat&&send&&sendFiles})
   }
   function reset(transport=config.transport){
@@ -248,13 +254,13 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         {seat&&<label class="field">接入方式<select value={config.transport} onChange={e=>reset(e.currentTarget.value)}>
           <option value="waha">本机 WAHA</option><option value="device">设备直连</option>
         </select></label>}
-        {direct?<><p>{simple?'请输入网页版登录的同一号码，按提示用手机扫码。':<>用手机的“已关联设备”在本机登录。{seat?'核对本人号码后，逐个选择要接收的群聊。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
+        {direct?<><p>{simple?webLogin?.phone?'已读取网页版本人号码。首次采集可能还需要扫码。':'请输入网页版个人资料中的本人号码，按提示用手机扫码。':<>用手机的“已关联设备”在本机登录。{seat?'核对本人号码后，逐个选择要接收的群聊。':'核对账号后，统一接收所选范围的一对一聊天。'}配对资料加密保存在本机。</>}</p>
           {!config.installed?<p class="mt-error" role="alert">设备直连暂不可用。请重新安装含设备组件的完整程序。使用精简版时，请确认已安装 Node.js 22 或更高版本。{seat&&'也可以改用本机 WAHA。'}</p>:<>
-            <label class="field">本人登录号码<input type="tel" required value={me} readOnly={!!config.phone} autoComplete="off" placeholder="带 + 和国家区号"
-              maxLength={24} onInput={e=>{setMe(e.currentTarget.value.replace(/[ ()-]/g,''));allow(false)}}/></label>
+            {webInput}
             {simple?<details><summary>采集范围 · {single?'指定号码':follow?'跟随客户中心':known?'已有会话':'全部可用私聊'}{media?'和附件':''}</summary>{picker}</details>:!seat&&picker}
           </>}
         </>:<>
+        {webLogin&&webInput}
         <p>连接这台电脑上的 WAHA 会话。{seat?'核对本人号码后可查看群目录，逐群选择接收范围。':'先核对本人号码，确认后才会读取私聊。'}</p>
         {config.phone&&<p class="mt-hint">上次核对的号码　<b>{config.phone}</b></p>}
         <div class="form-grid">
@@ -267,13 +273,15 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         <p class="mt-hint">仅连接 127.0.0.1。请核实端口属于你的 WAHA 服务。密钥不保存到资料库。</p>
         </>}
         {(!direct||config.installed)&&<>
+        {webConflict&&<p class="mt-error" role="alert">本人号码与该助理原绑定号码不一致，请检查网页版登录账号。</p>}
         {!seat&&!config.media&&<p class="mt-hint">接收附件和采集会话头像需要媒体权限。<button class="link" type="button" onClick={authorize}>检查助理授权</button></p>}
         <label><input type="checkbox" checked={consent} onChange={e=>allow(e.currentTarget.checked)}/> 我允许检查此会话的登录身份{simple&&'，需要配对时在本机显示二维码'}</label>
-        <div class="form-actions"><button class="btn primary" disabled={!!operation||!consent||direct&&(!valid(me)||invalidPeer(me))}>核对身份</button></div>
+        <div class="form-actions"><button class="btn primary" disabled={!!operation||!consent||!!webConflict||webLogin&&!valid(me)||direct&&(!valid(me)||invalidPeer(me))}>核对身份</button></div>
         </>}
       </form>)}
       {phase==='ready'&&!operation&&<>
         <p role="status">登录号码　<strong><bdi>{progress.phone}</bdi></strong>　·　{direct?'设备直连':config.source}</p>
+        {webLogin&&<p class={webConflict?'mt-error':'mt-hint'} role="status">{webConflict?'网页版与采集号码不一致，已阻止接收。':webLogin.phone?'与网页版本人资料号码一致。':'与手动填写的网页版号码一致，请确认这是当前登录账号。'}</p>}
         {seat?<p class="mt-hint">连接后可逐群选择是否接收附件。{direct?'接收未归档群的新消息，手动补收仅含文字。断线期间可能漏收。':'每 15 秒检查一次本机服务提供的记录。'}群成员不会自动加入客户主档。</p>:
           direct?<p class="mt-hint">持续接收{single?peer+' 的私聊':follow?'客户中心当前及后续建档客户的私聊':known?'本次开始时助理 '+account+' 在本机已有的私聊':'全部可用私聊'}{media&&(single||known?'及已授权的实时附件':'，含授权范围内的实时附件和设备回传的历史附件')}。</p>:<>
           {picker}
@@ -306,7 +314,7 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
         <label><input type="checkbox" checked={confirm} onChange={e=>approve(e.currentTarget.checked)}/> 我确认这是{label} {account} 的账号，同意读取{seat?'群目录':follow?'客户中心'+(background||interval?'当前及后续建档':'已有')+'客户的私聊文字':known?'本机已有私聊文字':single?'指定号码的私聊文字':'全部可用的一对一文字'}{direct&&!seat?'，含已归档私聊':''}{!seat&&media?'及授权范围内的附件':''}{!seat&&background&&profileNames?'，用 WhatsApp 显示名补齐仅有号码的客户姓名':''}{canCollect&&portraits?'，并自动保存会话头像':''}{interval>0?'，并每 '+interval+' 分钟检查一次':''}</label>
         <div class="form-actions">
           <button class="btn" onClick={()=>leave()}>取消</button>
-          <button class="btn primary" disabled={!confirm||invalidPeer(progress.phone)} onClick={start}>{seat?'读取群目录':'开始接收'}</button>
+          <button class="btn primary" disabled={!confirm||!!webConflict||invalidPeer(progress.phone)} onClick={start}>{seat?'读取群目录':'开始接收'}</button>
         </div>
       </>}
       {controls.length>0&&(operation?<div class="device-control">
@@ -357,11 +365,25 @@ export function DeviceImport({row,go,close,refresh,notify,fromChat=false,editAut
 }
 
 const historyStatus={
-  scheduled:'上次历史请求未完成，满 15 分钟后会自动补收一次。等待期间可继续聊天。',
+  partial:'历史批次未收齐，请在手机核对或重试。实时消息仍可接收。',
   recent:'最近 15 分钟内已请求过手机历史，未重复请求',requested:'已请求手机历史',accepted:'手机已接受，等待返回',received:'收到手机历史批次',
   retrying:'正在重试历史接收',empty:'手机未返回可用私聊消息',expired:'历史请求已过期',declined:'手机拒绝了历史请求',
   unsupported:'手机不支持此历史请求','phone-offline':'手机离线，未能补收历史',timeout:'等待手机历史超时',
   error:'历史接收中断',busy:'手机正在同步，请稍后重试','directory-error':'目录同步遇到问题，请核对接收记录'
+}
+
+function historyNotice(row){
+  const {historySync,historyAttempt,historyGap,historyProgress,historyWaitSeconds}=row
+  if(historySync==='scheduled'){
+    const wait=historyWaitSeconds>0?'约 '+Math.ceil(historyWaitSeconds/60)+' 分钟后':'稍后'
+    return (historyGap?'历史批次不连续，':'')+wait+'自动补收'+(historyAttempt?'（第 '+historyAttempt+' 次）':'')+'。可继续聊天。'
+  }
+  if(historySync==='receiving'){
+    if(historyGap)return '历史批次不连续，正在等待缺少的批次。'
+    return '正在接收手机历史'+(historyProgress>0?' '+historyProgress+'%':'')
+  }
+  if(historySync==='requested'&&historyAttempt)return '正在自动补收历史（第 '+historyAttempt+' 次）'
+  return historyStatus[historySync]
 }
 
 export function archiveNotice(row){
@@ -372,7 +394,7 @@ export function archiveNotice(row){
 function privateSyncHint(row) {
   if(row.archiveWaiting||row.phase!=='online')return ''
   if(row.directoryCount||row.added)return row.send?'可打开会话逐条确认回复。':'可在会话中点击「在线发送」授权回复。'
-  if(row.historyQueued||['requested','accepted'].includes(row.historySync))return '会话和新消息会陆续显示，无需等待历史同步完成。'
+  if(row.historyQueued||['requested','accepted','receiving'].includes(row.historySync))return '会话和新消息会陆续显示，无需等待历史同步完成。'
   return ''
 }
 
@@ -445,7 +467,7 @@ export function ActiveConnections({connections,go,notify,inChat=false,expandScop
           <small>{direct?'设备直连':'WAHA'} · {r.account?scope+(r.sendFiles?' · 文字和附件均须确认':r.send?' · 逐条确认发送':' · 仅接收'):r.members?'群组和名册':'群组目录'}</small>
           {r.followCustomers&&<small>仅接收名单内号码{direct?'，不请求整份历史':''}。</small>}
           {notice&&<small role="status">{notice}</small>}
-          {personal&&!r.archiveWaiting&&historyStatus[r.historySync]&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyStatus[r.historySync]}</small>}
+          {personal&&!r.archiveWaiting&&historyNotice(r)&&<small class={r.canRetryArchive&&r.historySync!=='scheduled'?'sync-issue':''} role="status">{historyNotice(r)}</small>}
           {!compact&&hint&&<small>{hint}</small>}
           {r.mediaIssues>0&&<small class="sync-issue" role="status">附件接收异常 {r.mediaIssues} 次，请在手机上核对。仅接收支持的格式，单件最多 8 MiB。</small>}
           {r.events&&<small>{eventState[r.eventStatus]||'等待事件'} · 已记录 {r.eventCount} · 待核对 {r.eventPending} · 中断 {r.eventInterruptions} 次</small>}

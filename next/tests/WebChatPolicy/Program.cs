@@ -8,6 +8,10 @@ void Check(bool ok, string reason)
     count++;
 }
 
+Check(IsOwner("+12025550101") && IsOwner("+123456789012345"),"Full owner numbers");
+foreach(var bad in new string?[]{null,"","+01234567","12025550101","+123456","+1234567890123456",
+    "+1 2025550101","+١٢٣٤٥٦٧","+12025550101@lid","+12025550101\n"})
+    Check(!IsOwner(bad),"Reject malformed owner");
 Check(Home == "https://web.whatsapp.com/" && IsPage(Home) && IsResource(Home), "Home");
 Check(IsPage("HTTPS://Web.WhatsApp.com:443/send?text=hello%20world#ok"), "Canonical origin");
 Check(IsResource("https://static.whatsapp.net/assets/app.js"), "Static assets");
@@ -73,11 +77,11 @@ Check(Bounds(Box(), 1200, 600) == null, "Stale viewport after resize");
 var hidden = new List<string>();
 var disposed = new List<string>();
 var tabs = new Nexus.Windows.WebChatSessions<string>(hidden.Add, disposed.Add);
-bool authorized = true;
-var first = tabs.Add("A", "profile-a", "a", "page A", () => authorized);
-first.Loaded = true;
+var authorized=new Dictionary<string,string>{{"A","profile-a"},{"B","profile-b"}};
+var first = tabs.Add("A", "profile-a", "a", "page A", "folder-a");
+first.FirstLoad.SetResult();
 Check(tabs.Select(first) && tabs.Interactive(first), "First tab ready");
-var second = tabs.Add("B", "profile-b", "b", "page B", () => true);
+var second = tabs.Add("B", "profile-b", "b", "page B", "folder-b");
 Check(tabs.Visible == first && !tabs.Interactive(second), "Background open never takes focus");
 Check(tabs.Select(second) && !tabs.Interactive(second), "Loading page cannot request permissions");
 Check(!second.StartupExpired(300_000), "Queued page has no navigation deadline");
@@ -85,7 +89,7 @@ second.BeginNavigation(300_000);
 Check(!second.StartupExpired(359_999), "Allow slow first navigation");
 Check(second.StartupExpired(360_000), "Stalled first navigation times out");
 Check(!first.StartupExpired(360_000), "Other account remains active");
-second.Loaded = true;
+second.FirstLoad.SetResult();
 Check(!second.StartupExpired(900_000), "Never expire a loaded page");
 Check(tabs.Interactive(second) && !tabs.Interactive(first) && hidden.SequenceEqual(["page A"]), "Switch isolates controls");
 tabs.Hide();
@@ -93,16 +97,49 @@ Check(tabs.Visible == null && tabs.Count == 2 && disposed.Count == 0, "Hide reta
 Check(tabs.Select(first) && tabs.Interactive(first) && tabs.Matches("profile-b","b"), "Reuse original pages");
 foreach (var (account, key, duplicate) in new[] { ("A", "other", "c"), ("C", "profile-b", "c"), ("C", "other", "b") })
 {
-    try { tabs.Add(account,key,duplicate,"wrong",()=>true); throw new Exception("Duplicate tab accepted"); }
+    try { tabs.Add(account,key,duplicate,"wrong","folder"); throw new Exception("Duplicate tab accepted"); }
     catch (InvalidOperationException) { }
 }
 Check(tabs.Select(second) && !tabs.Matches("profile-b","a"), "Reject cross-account access");
-authorized = false;
-foreach (var site in tabs.Snapshot().Where(s => !s.Authorized())) tabs.Remove(site);
+authorized["A"]="replaced";
+foreach (var site in tabs.Snapshot().Where(s => !s.Authorized(authorized))) tabs.Remove(site);
 Check(tabs.Interactive(second) && disposed.SequenceEqual(["page A"]), "Revocation in background");
-var replacement = tabs.Add("A","profile-a","new-a","new A",()=>true);
+var replacement = tabs.Add("A","profile-a","new-a","new A","folder");
 tabs.Remove(first);
 Check(!tabs.Select(first) && tabs.Live(replacement) && tabs.Interactive(second), "Ignore stale callbacks");
 foreach (var site in tabs.Snapshot()) tabs.Remove(site);
 Check(tabs.Visible == null && tabs.Count == 0 && disposed.Count == 3, "Lock closes all");
+// A foreground click can pass two slow initializations, without letting
+// repeated clicks bypass the ceiling. All surviving pages eventually start.
+var burst=Enumerable.Range(0,40).Select(i=>tabs.Add($"code{i}",$"key{i}",$"view{i}",$"tab{i}","folder")).ToArray();
+Check(tabs.TakeStart()==burst[0] && tabs.TakeStart()==burst[1] && tabs.TakeStart()==null,"Bound normal startup");
+tabs.Select(burst[39]);
+Check(tabs.TakeStart()==burst[39],"Foreground goes first");
+tabs.Select(burst[38]);
+Check(tabs.TakeStart()==null,"Single foreground bypass");
+var expired=burst[1].Lifetime.Token;
+tabs.Remove(burst[1]);
+tabs.Remove(burst[2]);
+Check(expired.IsCancellationRequested && tabs.TakeStart()==burst[38],"Cancel removed startup and reuse slot");
+tabs.Started(burst[1]);
+Check(tabs.TakeStart()==null && !tabs.Live(burst[2]),"Stale completion never releases a replacement slot");
+foreach(int i in new[]{0,39,38})tabs.Started(burst[i]);
+for(int i=3;i<38;i++)
+{
+    Check(tabs.TakeStart()==burst[i],"Resume in order after priority start");
+    tabs.Started(burst[i]);
+}
+Check(tabs.TakeStart()==null,"No duplicate startups");
+foreach(var site in tabs.Snapshot())site.FirstLoad.SetResult();
+long idle=burst[0].HiddenSince;
+Check(!tabs.CanReduce(burst[0],idle+14_999) && tabs.CanReduce(burst[0],idle+15_000),"Grace period before reducing memory");
+Check(!tabs.CanReduce(burst[38],idle+60_000) && !tabs.CanReduce(burst[1],idle+60_000),"Protect selected and retired pages");
+burst[0].ReducedMemory=true;
+Check(!tabs.CanReduce(burst[0],idle+60_000),"Apply memory target once");
+var probes=Enumerable.Range(0,10).Select(tabs.Background).ToArray();
+Check(probes.Max(batch=>batch.Length)<=4 && probes.Sum(batch=>batch.Length)==37,"Stagger background checks");
+Check(probes.SelectMany(batch=>batch).Distinct().Count()==37 && !probes.Any(batch=>batch.Contains(burst[38])),"One probe per background account");
+Check(!burst[38].Authorized(null),"No binding snapshot fails closed");
+foreach(var site in tabs.Snapshot())tabs.Remove(site);
+Check(tabs.Count==0 && tabs.TakeStart()==null && tabs.Background(0).Length==0,"Clean shutdown during burst");
 Console.WriteLine($"Web chat policy passed {count} offline checks.");

@@ -27,13 +27,23 @@ public static partial class Assistant
         var grants=FillPermissions(sql,facts);
         var conflicts=FillConflicts(sql,facts);
         var approved=facts.Where(f=>grants[f.thread].archive && !conflicts.Contains((f.customer,f.field)) &&
-            CheckCandidate(sql,f,grants[f.thread])=="" && !SensitivePair(f) && ExplicitPair(f.field,f.questionText,f.body))
+            AutomaticCandidate(sql,f,grants[f.thread]))
             .DistinctBy(f=>f.field).ToArray();
         if(approved.Length==0)return;
         int batch=NewFillBatch(sql,approved);
         WriteFill(sql,batch,approved,false);
         sql.Log("关联私聊后自动补空",$"批次 #{batch} · {approved.Length} 项");
     }
+
+    // A deliberately cleared CRM field is still reviewable but must not be
+    // silently restored by either the local linker or an automated model run.
+    static bool AutomaticCandidate(ModuleDb sql,Fact f,FillPermission grant) =>
+        CheckCandidate(sql,f,grant)=="" && !SensitivePair(f) && ExplicitPair(f.field,f.questionText,f.body) &&
+        sql.Id("""
+            SELECT 1 FROM crm_history h WHERE h.customer=$p0 AND CASE WHEN json_valid(h.detail) THEN
+                json_extract(h.detail,'$.'||$p1||'[0]')<>'' AND json_extract(h.detail,'$.'||$p1||'[1]')='' END
+            LIMIT 1
+            """,f.customer,f.field)==0;
 
     static object Fill(ModuleDb sql,JsonElement args)
     {
@@ -119,11 +129,10 @@ public static partial class Assistant
         public bool CanUse(Fact f)=>allowed && (!f.archived || archive);
     }
 
-    static Dictionary<int,FillPermission> FillPermissions(ModuleDb sql,IEnumerable<Fact> facts) => sql.Rows("""
+    static Dictionary<int,FillPermission> FillPermissions(ModuleDb sql,IEnumerable<Fact> facts) => sql.Rows($"""
         SELECT t.id,t.account<>'' AND (a.code IS NULL OR (a.enabled AND a.scope='all' AND a.role='assistant' AND a.binding<>'')),
             coalesce(a.revision,0),coalesce(a.generation,0),coalesce(h.archive,0),coalesce(h.model,0),
-            c.phone<>'' AND NOT EXISTS(SELECT 1 FROM ws_customer other WHERE other.archived=0 AND other.id<>c.id
-                AND other.phone<>'' AND other.phone IN (ltrim(c.phone,'+'),'+'||ltrim(c.phone,'+')))
+            {EligiblePhone} AND {UniqueProfile}
         FROM ws_thread t JOIN ws_customer c ON c.id=t.customer
         LEFT JOIN maintenance_account a ON a.code=t.account LEFT JOIN as_auth h ON h.account=t.account
         WHERE t.id IN (SELECT value FROM json_each($p0))

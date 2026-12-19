@@ -351,7 +351,7 @@ const mocks={
     '@whiskeysockets/baileys/lib/Socket/socket.js':"export function makeSocket(){throw Error('monitor requires the SDK profile socket')}",
     '@whiskeysockets/baileys/lib/Socket/chats.js':"export {default as makeChatsSocket} from '@whiskeysockets/baileys'",
     '@whiskeysockets/baileys/lib/Utils/chat-utils.js':"export const extractSyncdPatches=async()=>({regular_low:{patches:[]}}),newLTHashState=()=>({version:0});",
-    './auth.mjs':"export const inboxIdentity=me=>me.id,openAuth=()=>{let last=0;const creds={me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(at){last=at},historyRequested:()=>last,state:{creds},save(change){Object.assign(creds,change)}}}",
+    './auth.mjs':"export const inboxIdentity=me=>me.id,openAuth=()=>{let retry=Number(process.env.MOCK_RETRY),last=retry?Date.now()-60000:0;const creds={me:{id:'12025550199:2@s.whatsapp.net',lid:'4242:3@lid'}};return {archive:()=>[],saveArchive(){},markHistoryRequested(at,n){last=at;retry=n},historyRequested:()=>last,historyRetry:()=>retry,clearHistoryRetry(){retry=0},state:{creds},save(change){Object.assign(creds,change)}}}",
     pino:'export default ()=>({})',qrcode:'export default {}'
 };
 const hook="import {registerHooks} from 'node:module';const mocks="+JSON.stringify(mocks)+
@@ -375,10 +375,10 @@ const timerHook=`
     };
 `;
 const jid='123456789@g.us',token='a'.repeat(32);
-async function run(t,groupChat,monitorActions=false,{preview=false,archive='ready',privateHistoryWindow=0,clock=false}={}){
+async function run(t,groupChat,monitorActions=false,{preview=false,archive='ready',privateHistoryWindow=0,clock=false,retry=0}={}){
     const processArgs=['--import','data:text/javascript,'+encodeURIComponent(hook+(clock?';'+timerHook:'')),fileURLToPath(new URL('./login.mjs',import.meta.url))];
     const child=spawn(process.execPath,processArgs,{stdio:['pipe','pipe','ignore','ipc'],
-        env:{...process.env,MOCK_PREVIEW:preview||''}});
+        env:{...process.env,MOCK_RETRY:retry,MOCK_PREVIEW:preview||''}});
     t.after(()=>child.kill());
     const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
     let connectionId,sequence=0;
@@ -1314,7 +1314,7 @@ test('directory-only and filtered pages leave the request pending until its own 
     const second={syncType:6,peerDataRequestSessionId:'session2'};
     await page({...second,progress:40,messages:[message('history')]});
     await page({...second,progress:100,chats:[{id:peer}]});
-    assert.deepEqual(updates(),['requested','empty','requested','received']);
+    assert.deepEqual(updates(),['requested','empty','requested','receiving','received']);
     assert.deepEqual(archiveRows(packets).map(r=>r.key),['live','history']);
 });
 
@@ -1844,7 +1844,7 @@ test('restored offline history resumes only on the new connection after desktop 
     assert.deepEqual(archiveRows(packets).map(r=>r.key),['on reconnect']);
 });
 
-test('interrupted automatic history waits for renewal and retries once after cooldown',{timeout:6000},async t=>{
+test('interrupted automatic history waits for renewal and backs off twice before stopping',{timeout:6000},async t=>{
     const {until,write,simulate,calls,packets}=await run(t,'private',false,{clock:true});
     const advance=async ms=>{simulate({advance:ms});await until('advanced');};
     const attempts=()=>calls.filter(x=>x==='sync-attempt').length;
@@ -1864,9 +1864,16 @@ test('interrupted automatic history waits for renewal and retries once after coo
     await advance(1);
     assert.equal(attempts(),2);
     await advance(45000);
-    assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).result,'timeout');
-    await advance(900000);
+    const scheduled=packets.filter(p=>p.state==='private-sync').at(-1);
+    assert.deepEqual([scheduled.result,scheduled.attempt,scheduled.delaySeconds],['scheduled',2,1755]);
+    await advance(1755000-1);
     assert.equal(attempts(),2);
+    await advance(1);
+    assert.equal(attempts(),3);
+    await advance(45000);
+    assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).result,'timeout');
+    await advance(3600000);
+    assert.equal(attempts(),3);
 });
 
 test('late history cancels the scheduled retry and manual requests do not repeat',{timeout:6000},async t=>{
@@ -1919,4 +1926,106 @@ test('a confirmed manual request replaces a pending automatic recovery',{timeout
     simulate({advance:900000});await until('advanced');
     assert.equal(calls.filter(x=>x==='sync-attempt').length,2);
     assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).result,'timeout');
+});
+
+test('a numbered gap keeps the request open; out-of-order repair cancels the timer',{timeout:5000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private',false,{clock:true});
+    const last=()=>packets.filter(p=>p.state==='private-sync').at(-1);
+    const page=async (chunkOrder,progress)=>{
+        simulate({syncType:6,peerDataRequestSessionId:'session1',chunkOrder,progress,messages:[privateRow('page'+chunkOrder)]});
+        await until('flushed');
+    };
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    await advance(40000);
+    await page(0,25);
+    assert.equal(last().progress,25);
+    await advance(40000); // still making progress, past the original timeout
+    await page(2,100);
+    assert.deepEqual([last().result,last().gap],['receiving',true]);
+    await advance(40000);
+    await page(2,100); // duplicates cannot keep the request open forever
+    simulate({syncType:3,progress:100,messages:[privateRow('bootstrap')]});await until('flushed');
+    simulate({syncType:6,peerDataRequestSessionId:'other',chunkOrder:1,progress:100});await until('flushed');
+    await advance(5000);
+    assert.deepEqual([last().result,last().gap],['scheduled',true]);
+    await page(1,50);
+    assert.equal(last().result,'received');
+    await advance(30000);
+    await page(2,100);
+    assert.equal(packets.filter(p=>p.state==='private-sync' && p.result==='received').length,1);
+    await advance(1800000);
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
+});
+
+test('missing final page triggers recovery; only the new session can complete it',{timeout:5000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private',false,{clock:true});
+    const last=()=>packets.filter(p=>p.state==='private-sync').at(-1);
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:30,messages:[privateRow('first')]});
+    await until('flushed');
+    await advance(45000);
+    assert.equal(last().result,'scheduled');
+    simulate({upsert:[privateRow('live')]});await until('flushed');
+    await advance(855000);
+    assert.deepEqual([last().result,last().attempt],['requested',1]);
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:100});await until('flushed');
+    assert.equal(last().result,'requested');
+    simulate({syncType:6,peerDataRequestSessionId:'session2',progress:100,messages:[privateRow('missing')]});
+    await until('flushed');
+    assert.equal(last().result,'received');
+    assert.deepEqual(archiveRows(packets).map(r=>r.key),['first','live','missing']);
+    await advance(3600000);
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,2);
+});
+
+for(const refused of [false,true])
+test('reconnect within cooldown after '+(refused?'refusal stays stopped':'success queues catch-up'),{timeout:6000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private',false,{clock:true});
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    simulate(refused?{historyResponse:2}:{syncType:6,peerDataRequestSessionId:'session1',progress:100,messages:[privateRow('first')]});
+    await until('flushed');
+    simulate('reconnect');await until('online');await until('archive-query');
+    simulate('proceed');await until('archive-ready');
+    write(allPrivate);write(readBook);await until('desktop-book');
+    await advance(30000);
+    assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).result,refused?'declined':'scheduled');
+    await advance(870000);
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,refused?1:2);
+});
+
+test('restarted helper needs a fresh grant and retains the remaining backoff and retry budget',{timeout:5000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private',false,{clock:true,retry:2});
+    const advance=async ms=>{simulate({advance:ms});await until('advanced');};
+    const last=()=>packets.filter(p=>p.state==='private-sync').at(-1);
+    await advance(60000);
+    assert.equal(last(),undefined);
+    write({...allPrivate,initialSync:true});
+    await until('private-sync');
+    assert.deepEqual([last().result,last().delaySeconds,last().attempt],['scheduled',1680,2]);
+    await advance(1680000);
+    assert.deepEqual([last().result,last().attempt],['requested',2]);
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:55,messages:[privateRow('partial')]});
+    await until('flushed');await advance(45000);
+    assert.equal(last().result,'partial');
+    await advance(3600000);
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:100});
+    await until('flushed');
+    assert.equal(last().result,'received');
+});
+
+test('withdrawn scope cancels scheduled history and cannot resume from stale packets',{timeout:5000},async t=>{
+    const {until,write,simulate,calls,packets}=await run(t,'private',false,{clock:true});
+    write({...allPrivate,initialSync:true});await until('sync-attempt');
+    simulate({advance:45000});await until('advanced');
+    assert.equal(packets.filter(p=>p.state==='private-sync').at(-1).result,'scheduled');
+    write({action:'sync-settings'});write(readBook);await until('desktop-book');
+    simulate({syncType:6,peerDataRequestSessionId:'session1',progress:100,messages:[privateRow('withdrawn')]});
+    await until('flushed');
+    simulate({advance:3600000});await until('advanced');
+    assert.equal(calls.filter(x=>x==='sync-attempt').length,1);
+    assert.deepEqual(archiveRows(packets),[]);
 });

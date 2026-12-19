@@ -23,8 +23,15 @@ function placement(node) {
 }
 
 export function useWebSessions(enabled,options) {
-  const [,render]=useReducer(n=>n+1,0)
-  const [sessions]=useState(()=>createWebSessions(call,render,options))
+  const [sessions]=useState(()=>{
+    const listeners=new Set()
+    const registry=createWebSessions(call,()=>{for(const update of listeners)update()},options)
+    registry.subscribe=update=>{
+      listeners.add(update)
+      return ()=>listeners.delete(update)
+    }
+    return registry
+  })
   useLayoutEffect(()=>{
     if(!enabled)return
     const changed=({detail})=>{if(detail)sessions.status(detail)}
@@ -43,6 +50,20 @@ export function useWebSessions(enabled,options) {
     }
   },[enabled])
   return sessions
+}
+
+// Web status belongs to the workbench, not to the entire unlocked app.
+// In the transcript view only the open-page count can change the switch.
+export function useWebUpdates(sessions,countOnly=false) {
+  const [,render]=useReducer(n=>n+1,0)
+  useLayoutEffect(()=>{
+    let previous=sessions.count
+    return sessions.subscribe(()=>{
+      if(countOnly&&sessions.count===previous)return
+      previous=sessions.count
+      render()
+    })
+  },[sessions,countOnly])
 }
 
 // This effect owns only the visible rectangle. Switching accounts, opening a

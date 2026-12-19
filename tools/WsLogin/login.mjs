@@ -46,7 +46,46 @@ input.on('close',stop);
 const historyCooldown=15*60*1000;
 // A helper belongs to one paired identity. Carry only retry intent across
 // sockets, never the old request id, timer, history payload or authorization.
-let lastHistoryReceived=0,recoverHistory=false;
+const maxRecoveryAttempts=2;
+let lastHistoryReceived=0,recoverHistory=false,recoveryAttempt=0,historyStop='';
+function resetRecovery(){
+    recoverHistory=false;
+    recoveryAttempt=0;
+    historyStop='';
+}
+
+// Per request, count distinct numbered chunks only. A gap is evidence to
+// recheck, not proof of lost messages (the SDK may coalesce notifications).
+function historyTransfer(){
+    const chunks=new Set();
+    let first=Infinity,last=-1,overflow=false,progress=-1,content=false;
+    return {
+        noteContent(){content=true;},
+        observe(batch){
+            const {chunkOrder,progress:value}=batch;
+            const previous=chunks.size,before=progress;
+            if(Number.isSafeInteger(chunkOrder) && chunkOrder>=0 && !chunks.has(chunkOrder)){
+                if(chunks.size<4096){
+                    chunks.add(chunkOrder);
+                    first=Math.min(first,chunkOrder);
+                    last=Math.max(last,chunkOrder);
+                }else overflow=true;
+            }
+            if(Number.isInteger(value) && value>=0 && value<=100)progress=Math.max(value,progress);
+            return chunks.size>previous || progress>before;
+        },
+        get gap(){return overflow || chunks.size>0 && last-first+1!==chunks.size;},
+        get partial(){return content || chunks.size>0 || progress>0;},
+        get progress(){return progress;},
+        get content(){return content;},
+        get result(){
+            if(this.gap)return '';
+            if(progress===100)return content?'received':'empty';
+            // Some phones return a single unnumbered batch without progress.
+            return progress<0 && !chunks.size && content?'received':'';
+        }
+    };
+}
 function connect(restore){
     const connectionId=randomUUID();
     if(desktopGroups || desktopPrivate)desktopConnection=connectionId;
@@ -98,9 +137,9 @@ function connect(restore){
         }
         return transportLive() && archive.permits(jid,alt,at);
     }
-    let online=false;
+    let online=false,openedAt=0;
     let recentRequest=0,requestId='',requestSession='',responseTimer,bootstrapTimer,requestPending=false;
-    let initialSync=false,canRecover=false,recoveryTimer;
+    let initialSync=false,canRecover=false,recoveryTimer,transfer,completed=false;
     let historyWork=Promise.resolve();
     const ht=proto.HistorySync.HistorySyncType;
     const canSync=()=>privateMode && !known && accountHistory && discover;
@@ -111,30 +150,51 @@ function connect(restore){
         :desktopPrivate && requestSession && msg.peerDataRequestSessionId===requestSession);
     const directoryBusy=()=>!transportLive() || !online || !canSync() || (desktopPrivate && (awaitingGrant || restore)) ||
         requestPending || Date.now()-recentRequest<15000;
-    const nextHistory=()=>Math.max(lastHistoryReceived,auth.historyRequested())+historyCooldown-Date.now();
+    const nextHistory=()=>Math.max(lastHistoryReceived+historyCooldown,
+        auth.historyRequested()+historyCooldown*(recoverHistory?2**recoveryAttempt:1))-Date.now();
     function scheduleRecovery(){
-        if(!recoverHistory || recoveryTimer)return;
-        emit('private-sync',{result:'scheduled'});
+        if(!recoverHistory || recoveryTimer || requestPending || !active() || !canSync() || restore || awaitingGrant)return;
+        const delay=Math.max(0,nextHistory(),recentRequest+15000-Date.now());
+        emit('private-sync',{result:'scheduled',attempt:recoveryAttempt+1,delaySeconds:Math.ceil(delay/1000),
+            gap:!!transfer?.gap});
         recoveryTimer=setTimeout(()=>{
             recoveryTimer=undefined;
             if(recoverHistory && active())void fetchDirectory(true);
-        },Math.max(0,nextHistory(),recentRequest+15000-Date.now()));
+        },delay);
         recoveryTimer.unref();
     }
+    function queueRecovery(reason){
+        if(!canRecover || recoveryAttempt>=maxRecoveryAttempts)historyStop=reason;
+        recoverHistory=!historyStop;
+    }
     function finishSync(result){
-        const retry=requestPending && canRecover && ['timeout','phone-offline','error'].includes(result);
-        requestPending=false;clearTimeout(responseTimer);
         if(!transportLive() || !canSync())return;
-        if(retry){
-            recoverHistory=true;
-            scheduleRecovery();
-            return;
-        }
-        if(result==='received' || result==='declined' || result==='unsupported'){
-            recoverHistory=false;
-            clearTimeout(recoveryTimer);recoveryTimer=undefined;
+        const pending=requestPending;
+        requestPending=false;clearTimeout(responseTimer);
+        if(desktopPrivate){
+            if(result==='received' || result==='empty'){
+                completed=true;
+                resetRecovery();
+                auth.clearHistoryRetry();
+                if(result==='received')lastHistoryReceived=Date.now();
+            }else if(result==='declined' || result==='unsupported'){
+                historyStop=result;recoverHistory=false;
+                auth.clearHistoryRetry();
+            }else if(pending){
+                queueRecovery(result);
+                if(recoverHistory){scheduleRecovery();return;}
+            }
+            if(!recoverHistory){clearTimeout(recoveryTimer);recoveryTimer=undefined;}
         }
         emit('private-sync',{result});
+    }
+    function waitForHistory(){
+        clearTimeout(responseTimer);
+        const attempt=requestId;
+        responseTimer=setTimeout(()=>{
+            if(attempt===requestId && requestPending)finishSync(transfer?.partial?'partial':'timeout');
+        },45000);
+        responseTimer.unref();
     }
     async function requestDirectory(automatic){
         if(directoryBusy())return;
@@ -151,32 +211,36 @@ function connect(restore){
         await fetchDirectory(automatic);
     }
     async function fetchDirectory(automatic){
-        if(directoryBusy() || !inboxReady())return;
+        if(automatic && recoveryTimer || directoryBusy() || !inboxReady())return;
         const started=recentRequest=Date.now();
         // Catch up incremental chat changes after each connection, including a brief reconnect.
         if(archive.ready)current.resyncAppState(['regular','regular_low','regular_high'],false).catch(()=>{
             // A directory refresh must not overwrite a desktop history request or its result.
-            if(transportLive() && canSync() && started===recentRequest && !(desktopPrivate && (requestId || recoveryTimer)))
+            if(transportLive() && canSync() && started===recentRequest && !(desktopPrivate && (requestId || recoveryTimer || historyStop)))
                 emit('private-sync',{result:'directory-error'});
         });
+        if(automatic && desktopPrivate && historyStop){
+            emit('private-sync',{result:historyStop});return;
+        }
         if(automatic && nextHistory()>0){
             if(recoverHistory)scheduleRecovery();
             else if(desktopPrivate && !lastHistoryReceived)finishSync('recent');
             return;
         }
         clearTimeout(bootstrapTimer);bootstrapTimer=undefined;
-        // A manual request supersedes the timer. Neither a manual request
-        // nor a recovery attempt may schedule another attempt on failure.
-        canRecover=desktopPrivate && automatic && !recoverHistory;
+        // Manual requests replace any timer and never retry on their own.
+        canRecover=desktopPrivate && automatic;
+        if(canRecover && recoverHistory)recoveryAttempt++;
+        else resetRecovery();
         recoverHistory=false;
+        transfer=desktopPrivate?historyTransfer():undefined;
         clearTimeout(recoveryTimer);recoveryTimer=undefined;
-        auth.markHistoryRequested(Date.now());
-        requestPending=true;
+        const nextRetry=canRecover && recoveryAttempt<maxRecoveryAttempts?recoveryAttempt+1:0;
+        auth.markHistoryRequested(Date.now(),nextRetry);
+        requestPending=true;completed=false;
         const attempt=requestId=randomUUID();requestSession='';
-        emit('private-sync',{result:'requested'});
-        clearTimeout(responseTimer);
-        responseTimer=setTimeout(()=>{if(attempt===requestId && requestPending)finishSync('timeout');},45000);
-        responseTimer.unref();
+        emit('private-sync',{result:'requested',attempt:recoveryAttempt});
+        waitForHistory();
         try{
             const session=await current.sendPeerDataOperationMessage({
                 peerDataOperationRequestType:proto.Message.PeerDataOperationRequestType.FULL_HISTORY_SYNC_ON_DEMAND,
@@ -462,7 +526,9 @@ function connect(restore){
                                 finishSync(reply.responseCode===2?'declined':'unsupported');
                             continue;
                         }
-                        if(reply.responseCode===0)emit('private-sync',{result:'accepted'});
+                        if(reply.responseCode===0){
+                            if(!transfer?.partial)emit('private-sync',{result:'accepted'});
+                        }
                         else finishSync(({1:'expired',2:'declined',4:'unsupported',5:'phone-offline'})[reply.responseCode]??'error');
                     }
                 }
@@ -531,13 +597,19 @@ function connect(restore){
             return Promise.all([drain,blocked.promise]);
         }
         // Conversation headers do not count as received message history.
-        function trackHistory(attempt,offer){
+        function trackHistory(attempt,offer,matched){
             let received=false;
             function report(){
                 if(received || attempt!==requestId || !canSync() || !active())return;
                 received=true;
-                lastHistoryReceived=Date.now();
-                finishSync('received');
+                if(matched){
+                    // A replay after completion must not move the cooldown forward.
+                    if(transfer.content)return;
+                    transfer.noteContent();
+                    // A delayed number mapping can resolve after the final page.
+                    if(completed && transfer.result==='received')
+                        finishSync('received');
+                }else if(!requestId && !completed && !recoverHistory && !historyStop)finishSync('received');
             }
             return {
                 deliver(data){
@@ -576,7 +648,7 @@ function connect(restore){
                 if(!active())return;
                 const matched=currentRequest(batch);
                 const {deliver,onMedia}=desktopPrivate && (directory || matched)
-                    ?trackHistory(attempt,offer):{deliver:deliverBatch,onMedia:offer};
+                    ?trackHistory(attempt,offer,matched):{deliver:deliverBatch,onMedia:offer};
                 await directHistory(batch,lookup,deliver,active,allowed,archive.permits,archived,
                     {onMedia,withReactions,remember,skipChats:desktopPrivate,onMissing:item=>defer(item,'history',archived,onMedia,deliver)});
                 // Flush originals first so old controls do not exhaust the live out-of-order queue.
@@ -591,8 +663,21 @@ function connect(restore){
                 if(!desktopPrivate){
                     if((batch.chats?.length || batch.messages?.length) && (directory || matched))lastHistoryReceived=Date.now();
                     finishSync('received');
-                }else if(matched && requestPending && batch.progress===100)finishSync('empty');
-            }).catch(()=>{if(active() && attempt===requestId)finishSync('error');});
+                }else if(matched && !completed && historyStop!=='declined' && historyStop!=='unsupported'){
+                    // A late final page can still resolve a timeout until another request takes ownership.
+                    const advanced=transfer.observe(batch);
+                    if(transfer.result)finishSync(transfer.result);
+                    else if(requestPending && advanced){
+                        // Only forward progress extends the idle deadline. Replays
+                        // and unrelated bootstrap pages cannot keep it alive.
+                        waitForHistory();
+                        if(transfer.content || transfer.gap)emit('private-sync',{result:'receiving',progress:transfer.progress,gap:transfer.gap});
+                    }
+                }
+            }).catch(()=>{
+                if(active() && attempt===requestId && (!desktopPrivate || requestPending && currentRequest(batch)))
+                    finishSync('error');
+            });
         });
         const observeChats=(chats,updates=false)=>{
             // Mute, pin or archive changes alone are not evidence of a chat.
@@ -727,7 +812,12 @@ function connect(restore){
                 void conversationList?.resume();
                 initialSync=desktopPrivate && canSync() && cmd.initialSync===true;
                 if(canSync())await requestDirectory(cmd.automatic===true);
-                else{contacts?.reset();clearTimeout(responseTimer);clearTimeout(bootstrapTimer);bootstrapTimer=undefined;requestPending=false;requestId='';recentRequest=0;}
+                else{
+                    contacts?.reset();clearTimeout(responseTimer);clearTimeout(bootstrapTimer);clearTimeout(recoveryTimer);
+                    bootstrapTimer=recoveryTimer=transfer=undefined;requestPending=completed=false;requestId='';recentRequest=0;
+                    resetRecovery();
+                    if(desktopPrivate)auth.clearHistoryRetry();
+                }
                 return;
             }
             if(cmd.action==='add'){
@@ -1040,7 +1130,9 @@ function connect(restore){
                     else resumeOffline();
                 },45000).unref();
             }
-            ++revision; retries=0; emit('online',{connectionId});
+            ++revision;openedAt=Date.now();
+            if(!desktopPrivate)retries=0;
+            emit('online',{connectionId});
             online=true;
             if(desktopGroups)return;
             if(desktopPrivate){void syncArchive();return;}
@@ -1050,7 +1142,13 @@ function connect(restore){
         }
         if(update.connection==='close'){
             finishArchiveAttempt();
-            if(requestPending && canRecover)recoverHistory=true;
+            if(desktopPrivate && online){
+                if(Date.now()-openedAt>=60000)retries=0;
+                if(canSync() && !restore && !awaitingGrant && !historyStop){
+                    if(requestPending)queueRecovery(transfer?.partial?'partial':'timeout');
+                    else recoverHistory=true; // Catch up after a break even if the prior sync finished.
+                }
+            }
             clearTimeout(recoveryTimer);
             history?.cancel();
             clearPrivate?.();
@@ -1133,6 +1231,17 @@ input.once('line',async line=>{
         if(target!=null && (typeof target!=='string' || !target.trim() || target.length>180))throw new Error('invalid scope');
         targetTitle=target;
         auth=openAuth(process.cwd(),Buffer.from(key,'base64'));
+        if(desktopPrivate){
+            const retry=auth.historyRetry();
+            // After a process restart, wait for a new all-private grant before
+            // scheduling. An old marker outside the retry window is obsolete.
+            const age=Date.now()-auth.historyRequested();
+            if(Number.isInteger(retry) && retry>=1 && retry<=maxRecoveryAttempts &&
+                age>=0 && age<historyCooldown*2**(retry-1)){
+                recoveryAttempt=retry-1;
+                recoverHistory=true;
+            }
+        }
     }
     catch{fail('store-error');return;}
     emit('connecting');

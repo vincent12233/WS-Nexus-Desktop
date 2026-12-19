@@ -56,6 +56,11 @@ static class WebProfileChecks
         Bind(host,token,"B");
         Bind(host,token,"S","support");
         Check(host.WebProfile(token,"B",1)!=key,"跨助理");
+        var profiles=host.WebProfiles(token,["A","B","B","S","unknown"]);
+        Check(profiles.Count==2 && profiles["A"]==key && profiles["B"]==host.WebProfile(token,"B",1),"批量校验与单账号一致");
+        Check(host.WebProfiles(token,["B"]).Count==1,"只核对打开的助理");
+        try { host.WebProfiles(old,["A"]);throw new Exception("旧会话通过批量授权"); }
+        catch(InvalidOperationException) { }
         Denied(host,token,"A",0);
         Denied(host,token,"A",2);
         Denied(host,token,"S");
@@ -71,6 +76,7 @@ static class WebProfileChecks
         {
             Change(operation,"none");
             Denied(host,token,"A");
+            Check(host.WebProfiles(token,["A","B"]).Keys.SequenceEqual(["B"]),"受限账号不影响其他网页");
             Check(host.WebRemovalProfile(token,"A")==key,"暂停后仅可清理");
             Change(operation=="pause"?"resume":"scope");
             Check(host.WebProfile(token,"A",1)==key,"恢复授权");
@@ -81,6 +87,7 @@ static class WebProfileChecks
         Call(host,"maintenance.account",new {operation="delete",code="B",role="assistant",revision=1,confirm=true},token);
         Denied(host,token,"B");
         Check(host.WebRemovalProfile(token,"B")==null,"删除");
+        Check(host.WebProfiles(token,["A","B"]).Count==0,"撤权和删除后不再授权");
         Console.WriteLine("网页版 · 工作区、助理、登录代次和撤权隔离检查通过");
     }
 }

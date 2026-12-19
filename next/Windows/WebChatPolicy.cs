@@ -7,6 +7,39 @@ internal static class WebChatPolicy
 {
     internal const string Home = "https://web.whatsapp.com/";
 
+    // Only the user's visible self-profile can supply a number. No chat headings,
+    // contacts, QR content, cookies, storage or internal WhatsApp APIs.
+    internal const string VisibleOwner = """
+        (() => {
+          if (document.hidden || !navigator.onLine || !document.querySelector('#pane-side') ||
+              document.querySelector('[data-ref] canvas,[data-testid="qrcode"]')) return '';
+          const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+          const profiles = [...document.querySelectorAll('[data-testid="profile-drawer"],[data-testid="drawer-left"],[data-testid="profile-settings"]')]
+            .filter(el => visible(el) && !el.closest('#main,#pane-side,[data-testid="contact-info-drawer"]'));
+          if (profiles.length !== 1) return '';
+          const root = profiles[0];
+          const header = root.querySelector('header,[role="heading"]');
+          if (!header || !visible(header) || !/^(Profile|个人资料|个人信息|個人資料|個人資訊)$/i.test(header.innerText.trim())) return '';
+          const phones = new Set();
+          for (const el of root.querySelectorAll('span,div,p')) {
+            if (el.children.length || !visible(el) || el.closest('[contenteditable], [role="textbox"]')) continue;
+            if (!/^(Phone|Phone number|Your phone number|电话号码|手机号|手机号码|電話號碼|手機號碼)$/i.test(el.innerText.trim())) continue;
+            // Only accept a separate, labelled row. Never scan arbitrary profile text for digits.
+            for (const box of [el.parentElement,el.parentElement?.parentElement]) {
+              if (!box || box===root || !root.contains(box) || box.querySelector('[contenteditable],input,textarea')) continue;
+              const lines = box.innerText.trim().split(/\n+/).map(s=>s.trim());
+              if (lines.length!==2 || lines[0]!==el.innerText.trim()) continue;
+              const phone=lines[1].replace(/[ ()\u00a0\u200e\u200f-]/g,'');
+              if (/^\+[1-9]\d{6,14}$/.test(phone)) phones.add(phone);
+            }
+          }
+          return phones.size===1 ? [...phones][0] : '';
+        })()
+        """;
+
+    internal static bool IsOwner(string? phone) => phone is {Length:>=8 and <=16} &&
+        phone[0]=='+' && phone[1]!='0' && phone[1..].All(char.IsAsciiDigit);
+
     internal static bool IsView(string? id) =>
         id is { Length: 36 } && Guid.TryParseExact(id, "D", out var value) && value != Guid.Empty &&
         id.Equals(value.ToString("D"), StringComparison.OrdinalIgnoreCase);

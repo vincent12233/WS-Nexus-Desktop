@@ -86,8 +86,9 @@ public sealed class DesktopSession : IDisposable
         try
         {
             if(db==null || usage==null || mustLock || receiver==null) return;
-            // Wake once sooner after a completed page. A slow request or idle account keeps the usual cadence.
-            if(device.Pump(db))receiver.Change(75,200);
+            // Yield the shared connection to interactive commands before continuing a busy round.
+            int delay=device.Pump(db);
+            if(delay>0)receiver.Change(delay,200);
             groups.Pump(db);
             if(token!=null)
             {
@@ -125,6 +126,16 @@ public sealed class DesktopSession : IDisposable
             if(db==null || token==null || token!=session || mustLock || usage==null)
                 throw new InvalidOperationException("请先解锁桌面版加密工作区。");
             return WhatsAppWeb.Profile(db,account,generation)??throw WhatsAppWeb.Changed();
+        }
+    }
+
+    internal IReadOnlyDictionary<string,string> WebProfiles(string session,string[] accounts)
+    {
+        lock(serial)
+        {
+            if(db==null || token==null || token!=session || mustLock || usage==null)
+                throw new InvalidOperationException("请先解锁桌面版加密工作区。");
+            return WhatsAppWeb.Profiles(db,accounts);
         }
     }
 
@@ -204,6 +215,9 @@ public sealed class DesktopSession : IDisposable
             case "web.phrases":
                 if(usage==null)throw WhatsAppWeb.Changed();
                 return WhatsAppWeb.Phrases(db,args);
+            case "web.checkOwner":
+                if(usage==null)throw WhatsAppWeb.Changed();
+                return WhatsAppWeb.CheckOwner(db,args);
             case "web.peer":
                 if(usage==null)throw new InvalidOperationException("网页版客户核对仅限桌面版加密工作区。");
                 return WhatsAppWeb.Peer(db,args);

@@ -24,6 +24,7 @@ HOST = """phone => {
   window.placed = null
   window.webCalls = []
   window.heading = phone
+  window.webOwner = (view,phone) => dispatchEvent(new CustomEvent('nexus-wa-status',{detail:{view,state:'owner',phone}}))
   window.webActivity = 0
   addEventListener('nexus-web-activity', () => window.webActivity++)
   window.webStatus = (view,state) => {
@@ -42,7 +43,7 @@ HOST = """phone => {
     const {id,action,args} = request
     if (!action.startsWith('web.')) return local(request)
     webCalls.push({action,args})
-    if (action === 'web.peer'||action==='web.phrases') return local(request)
+    if (action === 'web.peer'||action==='web.phrases'||action==='web.checkOwner') return local(request)
     if (action === 'web.saved') return {id,result:{saved:(window.savedProfiles||['A','B']).includes(args.account)}}
     if (!['web.open','web.place','web.close','web.number','web.forget'].includes(action))
       throw Error('Unexpected web command ' + action)
@@ -146,7 +147,12 @@ def check(context, home, runtime):
         assert not device.commands("sync-settings")
 
     def complete(dialog, code, number, device):
-        dialog.get_by_label("本人登录号码").fill(number)
+        own = dialog.get_by_label("本人登录号码")
+        if code == "A":
+            expect(own).to_have_value(number)
+            expect(own).to_have_attribute("readonly", "")
+        else:
+            own.fill(number)
         if code == "B":
             dialog.locator("summary").filter(has_text="采集范围").click()
             dialog.get_by_label("本次允许媒体附件").check()
@@ -264,7 +270,19 @@ def check(context, home, runtime):
         expect(pane).to_have_attribute("data-state", "ready")
         page.set_viewport_size({"width": 1200, "height": 760})
         layout(first)
+        expect(page.locator(".wa-guide")).to_contain_text("未匹配号码不建档")
+        click("仅聊天", page)
+        expect(page.locator(".wa-guide")).to_have_count(0)
+        page.evaluate("([v,n]) => webOwner(v,n)", [first, SELF])
         initial = authorize("A", device, SELF)
+        # A different web login never reassigns or terminates the independent receiver.
+        page.evaluate("([v,n]) => webOwner(v,n)", [first, OTHER])
+        expect(page.locator(".wa-guide")).to_contain_text("号码不一致")
+        expect(page.get_by_role("button", name="客户资料", exact=True)).to_be_disabled()
+        expect(page.get_by_role("button", name="翻译", exact=True)).to_be_disabled()
+        assert device.commands("sync-settings") == [initial]
+        page.evaluate("([v,n]) => webOwner(v,n)", [first, SELF])
+        expect(page.get_by_role("button", name="客户资料", exact=True)).to_be_enabled()
         for enabled in (False, True):
             click("采集状态", page)
             details = page.locator("dialog .wa-stats")
@@ -412,6 +430,13 @@ def check(context, home, runtime):
         reopened = opened(5, "A")
         live(reopened,other)
         layout(reopened)
+        expect(page.get_by_role("button", name="聊天记录", exact=True)).to_be_disabled()
+        click("核对号码", page)
+        page.get_by_label("网页版本人号码").fill(OTHER)
+        click("确认号码", page)
+        expect(page.locator("dialog .mt-error")).to_contain_text("号码不一致")
+        page.get_by_label("网页版本人号码").fill(SELF)
+        click("确认号码", page)
         click("聊天记录", page.locator(".wa-tools"))
         expect(pane).to_have_count(0)
         expect(page.locator(".wa-switch")).to_contain_text("后台已打开 2 个网页")
@@ -474,8 +499,10 @@ def check(context, home, runtime):
         page.evaluate("value=>window.heading=value", unlinked)
         click("切换到助理 B", accounts)
         layout(other)
+        page.evaluate("([v,n]) => webOwner(v,n)", [other, OTHER])
         click("客户资料", page.locator(".wa-tools"))
         expect(customer.get_by_text("待关联", exact=True)).to_be_visible()
+        expect(customer).to_contain_text("本账号已有 1 条私聊待关联")
         photo = customer.locator(".wa-peer img")
         expect(photo).to_be_visible()
         with workspace(home) as peer:
@@ -572,6 +599,28 @@ def many(context, home):
         assert page.evaluate("Array.from(webPages.keys())") == views
         assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length") == 10
         assert not page.evaluate("webCalls.some(c=>c.action==='web.close')")
+        # A burst of background failures must not steal the active chat.
+        # Rapid status changes for retired views cannot change the replacements.
+        selected = page.evaluate("placed")
+        retired = page.evaluate("""() => {
+            dispatchEvent(new Event('offline'))
+            const old = [...webPages.keys()].filter(id => id!==placed)
+            for(const id of old)webStatus(id,'failed')
+            return old
+        }""")
+        expect(rail.get_by_text("等待网络", exact=True)).to_have_count(9)
+        page.evaluate("dispatchEvent(new Event('online'));dispatchEvent(new Event('online'))")
+        expect(rail.get_by_text("已登录", exact=True)).to_have_count(10)
+        assert page.evaluate("placed") == selected
+        assert page.evaluate("webCalls.filter(c=>c.action==='web.open').length") == 19
+        page.evaluate("""old => {
+            for(const id of old)webStatus(id,'signed-99')
+            for(const [id,r] of webPages)webStatus(id,'signed-'+Number(r.account.slice(2)))
+        }""", retired)
+        expect(rail.locator(".wa-unread")).to_have_count(10)
+        for index, code in enumerate(codes, 1):
+            expect(rail.get_by_role("button", name="切换到助理 "+code).locator(".wa-unread")).to_have_text(str(index))
+        assert page.evaluate("placed") == selected
         if shots:
             page.screenshot(path=shots / "ten-accounts.png")
         page.keyboard.press("Control+l")

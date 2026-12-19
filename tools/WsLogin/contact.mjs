@@ -3,7 +3,7 @@ const number=jid=>/^([1-9]\d{6,14})(?::\d+)?@s\.whatsapp\.net$/.exec(jid)?.[1];
 const label=value=>typeof value==='string' && value.length<=256 ? value.replace(/[\0-\x1f\x7f]/g,' ').trim() : '';
 
 // The URL supplied by the device stays in this process. Never follow a redirect.
-export async function portraitData(socket,phone,signal,thumbnail=false,permitted=()=>true){
+export async function portraitData(socket,phone,signal,thumbnail=false,permitted=()=>true,transient=()=>{}){
     try{
         const raw=await socket.profilePictureUrl(address(phone),thumbnail?'preview':'image',10000);
         if(!raw || signal?.aborted || !permitted())return '';
@@ -12,6 +12,7 @@ export async function portraitData(socket,phone,signal,thumbnail=false,permitted
             !/\.(?:whatsapp\.net|fbcdn\.net|whatsapp\.com)$/.test(url.hostname))return '';
         const timeout=AbortSignal.timeout(10000);
         const response=await fetch(url,{redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
+        if(response.status===408 || response.status===429 || response.status>=500)transient(response.status);
         if(!response.ok || !response.body)return '';
         const chunks=[];
         let size=0;
@@ -21,7 +22,12 @@ export async function portraitData(socket,phone,signal,thumbnail=false,permitted
             chunks.push(chunk);
         }
         return Buffer.concat(chunks).toString('base64');
-    }catch{ return ''; }
+    }catch(error){
+        const status=error?.output?.statusCode;
+        if(!signal?.aborted && (status===408 || status===429 || status>=500 || error?.name==='TimeoutError' ||
+            ['ECONNRESET','ETIMEDOUT','EAI_AGAIN'].includes(error?.cause?.code??error?.code)))transient(status);
+        return '';
+    }
 }
 
 const lidOf=jid=>/^(\d{1,22})(?::\d+)?@lid$/.exec(jid)?.[1];
@@ -121,7 +127,9 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
             (photo===false && !thumbnail || (photo===true && media()));
         const approved=permitted() && await allowed(address(phone));
         const valid=()=>approved && permitted() && permits(address(phone));
-        const data=photo && valid()?await portraitData(socket,phone,signal,thumbnail,valid):'';
+        let retryPhoto;
+        const failed=status=>{if(capture)retryPhoto=status===429?'limited':'transient';};
+        const data=photo && valid()?await portraitData(socket,phone,signal,thumbnail,valid,failed):'';
         if(lookups.get(slot)===controller)lookups.delete(slot);
         if(signal.aborted || !active())return;
         const header={request,connectionId,phone,thumbnail,capture};
@@ -129,6 +137,7 @@ export function deviceContacts(socket,{connectionId,emit,allowed,permits,active,
         if(valid()){
             const card=thumbnail && !publicName?null:seen.get(phone);
             const pushname=card && permits(address(phone),card.uid)?card.pushname:undefined;
+            if(retryPhoto)header.retryPhoto=retryPhoto;
             emit('desktop-contact',{...header,result:'ok',name:capture?undefined:card?.name,pushname,data});
         }else emit('desktop-contact',{...header,result:'unavailable'});
     }

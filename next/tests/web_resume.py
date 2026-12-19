@@ -2,7 +2,7 @@
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from capture import workspace
-from device import CONTACT, SELF, OTHER, grant, poll
+from device import CONTACT, SELF, OTHER, account, grant, poll, probe, rejected, server
 from device_direct import temporary_device, until
 from device_history import HistoryDevice
 from direct_groups import FAKE, bind
@@ -14,18 +14,54 @@ def start(call, runtime, code, phone, remember, peer=""):
     call("assistant.authorize", account=code, archive=True)
     dev = HistoryDevice(runtime).profile(phone)
     scope = dict(scope="single" if peer else "all", peer=peer, includeArchived=True)
-    ticket = call("device.probe", **grant(call, code), **scope, consent=True, me=phone)["ticket"]
+    args = dict(**grant(call, code), **scope, consent=True, me=phone)
+    if code == "A":
+        call("device.probe", **args, webPhone=OTHER, expect_error="号码不一致")
+        assert not dev.commands("sync-settings")
+    ticket = call("device.probe", **args, webPhone=phone)["ticket"]
     assert poll(call, ticket)["phase"] == "ready"
-    call("device.start", **scope, ticket=ticket, confirm=True, send=True, resume=remember, background=True,
+    call("device.start", **scope, ticket=ticket, confirm=True, webPhone=phone, send=True, resume=remember, background=True,
          suggestFill=True, fillWhenLinked=True, profileNames=True)
     if not peer:
         until(lambda: dev.commands("sync-settings"))
+
+
+def check_waha_login(call, mock):
+    auth = account(call)
+    rejected(lambda: probe(call, mock, dict(auth, webPhone=OTHER)), "号码不一致")
+    assert not call("device.list")["rows"]
+    assert not call("workspace.snapshot")["customerCount"]
+    ticket, state = probe(call, mock, dict(auth, webPhone=SELF))
+    assert state["phone"] == SELF and state["phase"] == "ready"
+    call("device.start", ticket=ticket, scope="all", confirm=True, webPhone=SELF, background=True)
+    call("device.stop", ticket=ticket)
+
+
+def reject_changed_login(home, runtime):
+    with workspace(home, create=True) as call:
+        bind(call, "A", "assistant")
+        call("assistant.authorize", account="A", archive=True)
+        dev = HistoryDevice(runtime).profile(SELF)
+        scope = dict(scope="all", includeArchived=True)
+        ticket = call("device.probe", **grant(call), **scope, consent=True, me=SELF, webPhone=SELF)["ticket"]
+        assert poll(call, ticket)["phase"] == "ready"
+        call("device.start", **scope, ticket=ticket, confirm=True, webPhone=OTHER, resume=True,
+             background=True, expect_error="号码不一致")
+        assert not dev.commands("sync-settings") and not call("device.list")["rows"]
+        assert not list(Path(home).rglob("receive.sealed"))
 
 
 def check(home, runtime):
     with workspace(home, create=True) as call:
         start(call, runtime, "A", SELF, True)
         start(call, runtime, "B", OTHER, False)
+        for code, number in (("A", SELF), ("B", OTHER)):
+            assert call("web.checkOwner", account=code, generation=1, phone=number) == {"conflict": False}
+            assert call("web.checkOwner", account=code, generation=1, phone="+4420555"+number[-4:]) == {"conflict": True}
+            call("web.checkOwner", account=code, generation=2, phone=number, expect_error="授权")
+    with workspace(home) as call:
+        assert call("web.checkOwner", account="A", generation=1, phone=OTHER) == {"conflict": True}
+        call("web.checkOwner", account="A", generation=1, phone=SELF[1:], expect_error="授权")
     marker, = Path(home).rglob("receive.sealed")
     original = marker.read_bytes()
     assert SELF.encode() not in original
@@ -94,7 +130,11 @@ def scoped_restart(home, runtime):
 
 
 if __name__=="__main__":
+    with TemporaryDirectory() as home, workspace(home, create=True) as call, server() as mock:
+        check_waha_login(call, mock)
     with temporary_device(FAKE) as runtime, TemporaryDirectory() as home:
+        with TemporaryDirectory() as isolated:
+            reject_changed_login(isolated,runtime)
         check(home,runtime)
         with TemporaryDirectory() as second:
             scoped_restart(second, runtime)

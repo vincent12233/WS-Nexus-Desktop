@@ -448,10 +448,24 @@ public static partial class Assistant
         return 2;
     }
 
+    // Exact numbers remain the only link key. An unresolved archived owner can
+    // exist even before the first private message. A CRM merge resolves that hold.
+    internal const string UnresolvedOwner="""
+        EXISTS(SELECT 1 FROM ws_customer old LEFT JOIN crm_profile prior ON prior.customer=old.id
+            WHERE old.phone=c.phone AND old.archived=1 AND prior.merged_into IS NULL)
+        """;
+
+    // A second spelling never authorizes automatic enrichment, even when the
+    // exact international number has its own active record.
+    internal const string UniqueProfile="""
+        NOT EXISTS(SELECT 1 FROM ws_customer other WHERE other.archived=0 AND other.id<>c.id
+            AND other.phone<>'' AND other.phone IN (ltrim(c.phone,'+'),'+'||ltrim(c.phone,'+')))
+        """;
+
     // Both the reception grant and the final insert must agree on the original owner.
     internal const string EligiblePhone=$"""
         c.phone<>'' AND c.archived=0
-        AND NOT {Maintenance.ExcludedCustomer}
+        AND NOT {Maintenance.ExcludedCustomer} AND NOT {UnresolvedOwner}
         AND coalesce((SELECT t.customer FROM as_pending p JOIN ws_message m ON m.id=p.message
             JOIN ws_thread t ON t.id=m.thread WHERE p.phone=c.phone AND p.message IS NOT NULL ORDER BY p.id LIMIT 1),c.id)=c.id
         """;
@@ -479,6 +493,23 @@ public static partial class Assistant
             AND (last_message IS NULL OR $p3>=(SELECT stamp FROM ws_message WHERE id=last_message))
             """,thread,message,quiet,stamp);
         if(!quiet && updated==1) Workspace.CountIncoming(sql,thread);
+    }
+
+    // Page over distinct waiting numbers before checking ownership. An empty
+    // page of matches must not hide later conversations behind unmatched ones.
+    internal static List<(string Phone,bool Matched)> WaitingPage(ModuleDb sql,string account,bool directory,string after,int limit)
+    {
+        string source=directory?$"""
+            SELECT w.phone {Workspace.DirectoryRows} AND w.account=$p0 AND w.key>'directory:'||$p1
+            ORDER BY w.key LIMIT $p2
+            """:"""
+            SELECT phone FROM as_pending INDEXED BY as_waiting
+            WHERE account=$p0 AND message IS NULL AND phone>$p1 GROUP BY phone ORDER BY phone LIMIT $p2
+            """;
+        return sql.Rows($"""
+            SELECT p.phone,EXISTS(SELECT 1 FROM ws_customer c WHERE c.phone=p.phone AND c.archived=0)
+            FROM ({source}) p ORDER BY p.phone
+            """,r=>(r.GetString(0),r.GetBoolean(1)),account,after,limit);
     }
 
     // The customer may have been filed by a monitor while this assistant was paused.
@@ -1033,9 +1064,7 @@ public static partial class Assistant
     internal static void SuggestReceived(ModuleDb sql,string account,string phone,int after)
     {
         int owner=Customer(sql,phone);
-        if(owner==0 || sql.Id("""
-            SELECT 1 FROM ws_customer WHERE archived=0 AND phone<>'' AND id<>$p0 AND phone IN ($p1,$p2) LIMIT 1
-            """,owner,phone.TrimStart('+'),"+"+phone.TrimStart('+'))!=0)return;
+        if(owner==0 || sql.Id($"SELECT 1 FROM ws_customer c WHERE c.id=$p0 AND {UniqueProfile}",owner)==0)return;
         int thread=(int)sql.Id("SELECT id FROM ws_thread WHERE customer=$p0 AND account=$p1",owner,account);
         if(thread==0)return;
         long generation=sql.Id("""

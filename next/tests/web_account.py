@@ -40,6 +40,8 @@ def check(call):
     assert messages(call, "A", CONTACT)["pending"] == 2
     assert lookup() == {"status": "waiting", "portraitId": 0}
     assert not call("workspace.snapshot")["customerCount"]
+    assert lookup(details=True)["pending"] == 2
+    assert lookup(account="B", details=True)["pending"] == 0
     # The CRM write performs linkage. The sidebar never opens a thread for B.
     customer = call("customers.save", name="同号原档", phone=CONTACT, city="广州", job="教师", years="5", channel="已有渠道")
     before = call("workspace.snapshot")
@@ -54,14 +56,17 @@ def check(call):
 
     call("customers.save", name="区号待核对", phone=OTHER[1:])
     assert lookup(phone=OTHER) == {"status": "blocked"}
+    assert lookup(phone=OTHER, details=True)["reason"] == "ownership"
     exact = call("customers.save", name="国际号码", phone=OTHER)
     assert lookup(phone=OTHER)["customerId"] == exact["id"]
     call("maintenance.exclude", phone=CONTACT[1:])
     assert lookup() == {"status": "blocked"}
+    assert lookup(details=True)["reason"] == "excluded"
     call("maintenance.exclude", phone=CONTACT[1:], remove=True)
     assert lookup()["customerId"] == customer["id"]
     call("customers.archive", id=customer["id"], version=1, reason="合成归档")
     assert lookup() == {"status": "blocked"}
+    assert lookup(details=True)["reason"] == "archived"
     for operation, args in (("pause", {}), ("scope", {"scope": "none"}), ("delete", {"confirm": True})):
         change(operation, **args)
         call("web.peer", **query, expect_error="授权")

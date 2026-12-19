@@ -59,7 +59,8 @@ internal sealed partial class DirectClient : IDisposable
         throw new InvalidOperationException("设备本人号码已变化，请重新核对。");
     volatile bool active,media,archiveWaiting,archiveLimited,includeArchived;
     volatile string verifiedArchive="";
-    string historySync="";
+    sealed record HistoryState(string Result="",int Attempt=0,int Progress=-1,bool Gap=false,long Due=0);
+    HistoryState history=new();
     // Only the reader advances this counter. A fast reconnect or archive
     // recheck must invalidate confirmations even between two desktop polls.
     volatile int approvalVersion;
@@ -183,24 +184,30 @@ internal sealed partial class DirectClient : IDisposable
         catch { Dispose();throw; }
     }
 
-    internal string HistorySync=>Volatile.Read(ref historySync);
+    HistoryState History=>Volatile.Read(ref history);
+    internal string HistorySync=>History.Result;
+    internal int HistoryAttempt=>History.Attempt;
+    internal int HistoryProgress=>History.Progress;
+    internal bool HistoryGap=>History.Gap;
+    internal long HistoryWaitSeconds=>Math.Max(0,(History.Due-Environment.TickCount64+999)/1000);
     internal bool CanRetryArchive=>AllPrivate && active && Status=="WORKING" &&
         !archiveWaiting && (verifiedArchive==Connection || ArchiveLimited) &&
-        HistorySync is "directory-error" or "scheduled" or "recent" or "expired" or "declined" or "phone-offline" or "error" or "timeout" or "empty" or "busy";
+        HistorySync is "partial" or "directory-error" or "scheduled" or "recent" or "expired" or "declined" or "phone-offline" or "error" or "timeout" or "empty" or "busy";
 
     internal void RetryArchive(int approval)
     {
         var id=Connection;
-        string previous=HistorySync;
+        var previous=History;
+        var retrying=new HistoryState("retrying");
         if(!CanRetryArchive || approval!=ApprovalVersion || id!=Connection ||
-            Interlocked.CompareExchange(ref historySync,"retrying",previous)!=previous)
+            !ReferenceEquals(Interlocked.CompareExchange(ref history,retrying,previous),previous))
             throw new InvalidOperationException("当前无法重试历史接收，请重新核对连接和接收状态。");
         _=Retry(id);
 
         async Task Retry(string connection)
         {
             try { await Write(new {action="desktop-retry-sync",connectionId=connection},connection,stop.Token); }
-            catch { if(Connection==connection)Interlocked.CompareExchange(ref historySync,"error","retrying"); }
+            catch { if(Connection==connection)Interlocked.CompareExchange(ref history,new("error"),retrying); }
         }
     }
 
@@ -284,7 +291,7 @@ internal sealed partial class DirectClient : IDisposable
                     TakeCustomerRequest();
                     archiveWaiting=archiveLimited=false;
                     verifiedArchive="";
-                    Volatile.Write(ref historySync,"");
+                    Volatile.Write(ref history,new());
                     selection=null;
                     state=new(kind=="reconnecting"?"RECONNECTING":"STARTING");
                     sending?.Result.TrySetException(Unknown());
@@ -301,7 +308,7 @@ internal sealed partial class DirectClient : IDisposable
                     if(!Guid.TryParseExact(id,"D",out _))throw new InvalidDataException();
                     archiveWaiting=archiveLimited=false;
                     verifiedArchive="";
-                    Volatile.Write(ref historySync,"");
+                    Volatile.Write(ref history,new());
                     approvalVersion++;
                     state=new("WORKING",Connection:id);
                     if(active && role=="assistant")await Configure();
@@ -344,9 +351,14 @@ internal sealed partial class DirectClient : IDisposable
                 if(kind=="private-sync" && AllPrivate && packetConnection==Connection)
                 {
                     var result=data.Text("result",32);
-                    if(result is "recent" or "scheduled" or "requested" or "accepted" or "received" or "expired" or "declined" or
+                    if(result is "partial" or "receiving" or "recent" or "scheduled" or "requested" or "accepted" or "received" or "expired" or "declined" or
                         "unsupported" or "phone-offline" or "error" or "timeout" or "empty" or "busy" or "directory-error")
-                        Volatile.Write(ref historySync,result);
+                    {
+                        int attempt=result is "accepted" or "receiving" ? HistoryAttempt : Math.Clamp(data.Int("attempt"),0,2);
+                        int progress=result=="receiving"?Math.Clamp(data.Int("progress",-1),-1,100):-1;
+                        long due=result=="scheduled"?Environment.TickCount64+1000L*Math.Clamp(data.Int("delaySeconds"),0,1800):0;
+                        Volatile.Write(ref history,new(result,attempt,progress,data.Flag("gap"),due));
+                    }
                     continue;
                 }
                 if(archiveWaiting && kind is "desktop-change" or "desktop-reaction")continue;
@@ -522,8 +534,9 @@ internal sealed partial class DirectClient : IDisposable
                 if(!CanFetch(phone) || item.Flag("history")&&!AllPrivate)return;
                 name=WahaClient.MediaName(item.Text("name"),item.Text("mime"));
                 if(name==""){MediaIssues++;return;}
-                bytes=item.GetProperty("data").GetBytesFromBase64();
-                if(bytes.Length is 0 or >8*1024*1024 || !WahaClient.ValidMedia(bytes,name)){MediaIssues++;return;}
+                if(!item.TryGetProperty("data",out var encoded) || encoded.ValueKind!=JsonValueKind.String ||
+                    !encoded.TryGetBytesFromBase64(out bytes) || bytes.Length is 0 or >8*1024*1024 ||
+                    !WahaClient.ValidMedia(bytes,name)){MediaIssues++;return;}
                 if(string.IsNullOrWhiteSpace(body))body="[附件]";
             }
             if(!string.IsNullOrWhiteSpace(body))

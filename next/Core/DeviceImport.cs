@@ -50,6 +50,7 @@ internal sealed partial class DeviceImport(object serial)
     readonly Dictionary<string,Job> jobs=new();
     readonly Dictionary<string,(string Role,string Error)> errors=new();
     long revision;
+    int nextReceiver;
     public bool HasWork=>jobs.Values.Any(j=>j.Background||j.Restoring);
 
     void Remove(SqliteConnection? db,Job job)
@@ -94,15 +95,21 @@ internal sealed partial class DeviceImport(object serial)
         revision++;
     }
 
-    // One short step per account. An unreachable service never blocks the pipe
-    // or delays the other accounts, and cannot cause an automatic second POST.
-    public bool Pump(SqliteConnection db)
+    // The foreground command pipe uses this same connection. Yield between
+    // accounts during heavy history imports, never halfway through a write.
+    // The return value is the next wake delay in ms, or zero for normal cadence.
+    public int Pump(SqliteConnection db)
     {
+        long started=Environment.TickCount64;
         bool advanced=false;
         if(manualLookup?.Cancel.IsCancellationRequested==true)StopContact(ref manualLookup);
         if(thumbnailLookup?.Cancel.IsCancellationRequested==true)StopContact(ref thumbnailLookup);
-        foreach(var job in jobs.Values.Where(j=>j.Background||j.Restoring).ToArray())
+        var active=jobs.Values.Where(j=>j.Background||j.Restoring).ToArray();
+        for(int i=0;i<active.Length;i++)
         {
+            if(i>0 && Environment.TickCount64-started>=25)return 15;
+            if(nextReceiver>=active.Length)nextReceiver=0;
+            var job=active[nextReceiver++];
             try
             {
                 if(job.Restoring){ job.Restore(db); if(job.Background)revision++; continue; }
@@ -123,7 +130,7 @@ internal sealed partial class DeviceImport(object serial)
                     advanced|=job.PageReady;
                     job.Poll(db);
                 }
-                job.PollPortraits(db);
+                job.PollCustomers(db);
                 if(job.Committed){ revision++; job.Committed=false; }
             }
             catch(Exception e)
@@ -133,7 +140,7 @@ internal sealed partial class DeviceImport(object serial)
                 revision++;
             }
         }
-        return advanced;
+        return advanced?75:0;
     }
 
     public object Run(SqliteConnection db,string action,JsonElement args)

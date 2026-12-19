@@ -9,7 +9,13 @@ internal sealed partial class DesktopApp
     // Only the trusted offline document receives these small, typed status events.
     async Task WebEventAsync(string view,string state)
     {
-        try { await OpenTargetAsync(JsonSerializer.Serialize(new {view,state}),"nexus-wa-status"); }
+        try
+        {
+            var json=state.StartsWith("owner:",StringComparison.Ordinal)
+                ?JsonSerializer.Serialize(new {view,state="owner",phone=state[6..]})
+                :JsonSerializer.Serialize(new {view,state});
+            await OpenTargetAsync(json,"nexus-wa-status");
+        }
         catch (Exception)
         {
             // A transient failure delivering UI events cannot own a browser's lifetime.
@@ -91,7 +97,7 @@ internal sealed partial class DesktopApp
             // cover a different chat, a dialog or a workspace restored from the tray.
             if(action=="web.open")
             {
-                webChat.Open(account,key,view,()=>session!.WebProfile(token,account,generation)==key);
+                webChat.Open(account,key,view,accounts=>session!.WebProfiles(token,accounts));
                 return Ok(new {ok=true});
             }
             if(!window.AppWindow.IsVisible)return Ok(new {hidden=true});

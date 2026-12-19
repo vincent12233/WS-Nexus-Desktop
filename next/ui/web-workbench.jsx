@@ -1,24 +1,38 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'preact/hooks'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'preact/hooks'
 import {call} from './api.js'
 import {ArrowRight,Copy,History,Languages,Message,Messages,Monitor,Radio,Robot,User,X} from './icons.js'
 import {Modal} from './modules.jsx'
 import {AiAutomation} from './ai-automation.jsx'
 import {Authorize} from './assistant.jsx'
 import {ActiveConnections, DeviceImport} from './device.jsx'
-import {hideWeb, useWebChannel} from './web-channel.js'
+import {hideWeb, useWebChannel, useWebUpdates} from './web-channel.js'
 import {AccountForm} from './maintenance.jsx'
 import {portraitKey,RowPortrait} from './chat-portrait.jsx'
 import {InlineTranslation} from './inline-translation.jsx'
-import {cards,eligible} from './web-sessions.js'
+import {cards,eligible,captureStatus,validOwner} from './web-sessions.js'
 import {AccountList,AccountOptions,AddAccount,binding,title} from './web-accounts.jsx'
 
 const instance=r=>({...binding(r),view:crypto.randomUUID()})
-const paused=c=>c?.archiveWaiting||c?.phase==='reconnecting'
-const limited=c=>c&&(c.knownOnly||c.peer||c.followCustomers)
-function captureLabel(c,error){
-  if(!c)return error?'采集已停':'未采集'
-  if(paused(c))return c.archiveWaiting?'核对归档中':'正在重连'
-  return limited(c)?'部分采集':'采集中'
+function VerifyLogin({row,connection,webLogin,close}) {
+  const [number,setNumber]=useState('')
+  const [error,setError]=useState('')
+  function verify(e){
+    e.preventDefault()
+    if(!validOwner(number))return setError('请输入带 + 和国家区号的完整本人号码。')
+    if(number!==connection.phone)return setError('号码不一致，客户资料联动已暂停。请检查网页版登录账号。')
+    if(!webLogin.confirm(number))return setError('网页已变化，请重新核对。')
+    close()
+  }
+  return <Modal title={'核对网页版号码 · '+title(row)} close={close}>
+    <form class="mt-stack" onSubmit={verify}>
+      <p>返回 WhatsApp 打开自己的「个人资料」，工作台会尝试自动核对。也可在这里填写网页显示的本人号码。</p>
+      <label class="field">网页版本人号码<input type="tel" autoComplete="off" maxLength={24} value={number}
+        placeholder="带 + 和国家区号" onInput={e=>{setNumber(e.currentTarget.value.replace(/[ ()-]/g,''));setError('')}}/></label>
+      {error&&<p class="mt-error" role="alert">{error}</p>}
+      <div class="form-actions"><button class="btn" type="button" onClick={close}>返回网页版</button>
+        <button class="btn primary" disabled={!number}>确认号码</button></div>
+    </form>
+  </Modal>
 }
 
 function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,translation,initialPhone}) {
@@ -43,7 +57,7 @@ function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,
   useLayoutEffect(()=>{
     if(!query)return
     let cancelled=false
-    call('web.peer',{...binding(row),phone:query.phone}).then(result=>{
+    call('web.peer',{...binding(row),phone:query.phone,details:true}).then(result=>{
       if(!cancelled){show({query,result});warn('')}
     }).catch(e=>{if(!cancelled){show(null);warn(e.message)}})
     return ()=>{cancelled=true}
@@ -101,13 +115,14 @@ function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,
         {!!match.threadId&&<button class="btn" onClick={()=>openChat(match.threadId,true)}>打开已关联会话</button>}
       </>:match.status==='waiting'?<>
         <h2>待关联</h2>
-        <p>可继续在网页版聊天。已采集的私聊在同号客户出现后自动关联，按授权补空，不会单独建档。</p>
-      </>:<p>此号码已排除或归属需要核实，请到客户中心检查。</p>}
+        <p>{match.pending>0?`本账号已有 ${match.pending} 条私聊待关联。`:'可继续在网页版聊天。'}客户中心有同号档案后自动关联，按授权补齐空项。私聊不建档。</p>
+      </>:<p>{{self:'这是当前账号的本人号码。',excluded:'此号码已排除，暂停关联和补档。',
+        archived:'同号档案已封存。恢复档案后将自动核对私聊。'}[match.reason]||'号码归属待核实。请在客户中心核对完整号码和同号档案。'}</p>}
     </section>}
   </aside>
 }
 
-function Capture({row,connection,errors,close,go,notify,refresh}) {
+function Capture({row,connection,errors,close,go,notify,refresh,webLogin,status}) {
   const [setup,setSetup]=useState(!connection)
   const [saving,wait]=useState(false)
   const granting=useRef(false)
@@ -149,14 +164,15 @@ function Capture({row,connection,errors,close,go,notify,refresh}) {
     }catch(e){notify(e.message)}finally{granting.current=false}
   }
   if(auth)return <Authorize accounts={[auth]} initial={row.code} close={()=>edit(null)} refresh={authorized} go={go}/>
-  if(setup)return <DeviceImport key={saved?.revision??'initial'} quickGrant={quickGrant} fromChat row={saved?.revision>row.revision?saved:row} close={close} refresh={refresh} notify={notify} editAuthorization={editAuthorization}
+  if(setup)return <DeviceImport webLogin={webLogin} key={saved?.revision??'initial'} quickGrant={quickGrant} fromChat row={saved?.revision>row.revision?saved:row} close={close} refresh={refresh} notify={notify} editAuthorization={editAuthorization}
     go={(key,target)=>{if(key!=='chat')go(key,target)}}/>
   return <Modal title={'后台采集 · 助理 '+row.code} wide close={close}>
     {connection?.transport==='device'&&connection.background&&(!connection.knownOnly||connection.followCustomers)&&
       <label><input type="checkbox" checked={connection.autoResume} disabled={saving} onChange={e=>setAutoResume(e.currentTarget.checked)}/> 下次解锁自动恢复接收（保持当前范围，不含发送）</label>}
-    {connection?<ActiveConnections compact inChat connections={{rows:[connection],errors}} {...{go,notify}} expandScope={()=>setSetup(true)}/>:
+    {connection?<ActiveConnections compact inChat connections={{rows:[connection],errors}} {...{go,notify}} expandScope={status.checked?()=>setSetup(true):undefined}/>:
       <p>当前采集已停止，仍可在网页版继续聊天。</p>}
-    <p class="wa-tip">请核对两个通道使用同一 WhatsApp 号码。切换网页版账号不会停止已授权的采集。</p>
+    <p class="wa-tip">{status.mismatch?'两个号码不一致。采集仍归原绑定账号，请在网页版换回该账号，或为其他号码添加独立账号。':
+      status.checked?webLogin.phone?'与网页版本人资料号码一致。':'与手动填写的网页版号码一致。':'尚未核对网页版本人号码。切换网页不会更改采集归属。'}</p>
     <div class="form-actions"><button class="btn primary" onClick={close}>返回网页版</button></div>
   </Modal>
 }
@@ -199,6 +215,7 @@ function QuickReplies({row,close,notify}){
 }
 
 export function WebWorkbench({initial,remember,back,go,connections,notify,refresh,revision,openChat,webSessions,options,configure,unreadByAssistant=[]}) {
+  useWebUpdates(webSessions)
   const [data,setRows]=useState(null)
   const [chosen,setChosen]=useState(initial)
   const selection=useRef(initial)
@@ -217,7 +234,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
   const [item,setItem]=useState(null)
   const [error,warn]=useState('')
   const host=useRef()
-  const rows=cards(data||[],options)
+  const rows=useMemo(()=>cards(data||[],options),[data,options.webCards])
   const row=rows.find(r=>r.code===chosen)||rows[0]
   const target=rows.find(r=>r.code===editing?.code&&r.generation===editing.generation)
   const entry=webSessions.get(row)
@@ -225,9 +242,34 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
   const placementError=useWebChannel(host,identity)
   const state=placementError?'failed':entry?.state||'idle'
   const failure=placementError||(state==='failed'&&entry.error)
-  const connection=row&&connections.rows.find(r=>r.role==='assistant'&&r.account===row.code)
-  const issues=new Map(connections.errors.filter(r=>r.role==='assistant').map(r=>[r.account,r]))
-  const errors=issues.has(row?.code)?[issues.get(row.code)]:[]
+  const receivers=new Map(connections.rows.filter(r=>r.role==='assistant').map(r=>[r.account,r]))
+  const failures=new Map(connections.errors.filter(r=>r.role==='assistant').map(r=>[r.account,r]))
+  const receiver=r=>receivers.get(r?.code)?.generation===r?.generation?receivers.get(r?.code):null
+  const connection=receiver(row)
+  const errors=failures.has(row?.code)?[failures.get(row.code)]:[]
+  const status=captureStatus(entry,connection,errors[0])
+  const issues=new Map(rows.map(r=>[r.code,captureStatus(webSessions.get(r),receiver(r),failures.get(r.code)).issue]))
+  const login=entry?.login
+  const webLogin={
+    phone:entry?.owner,
+    current:phone=>!!identity&&webSessions.get(row)?.identity===identity&&entry.login===login&&entry.presence==='signed'&&
+      (!entry.owner||entry.check==='ok'&&entry.owner===phone),
+    confirm:phone=>webSessions.confirmOwner(row,identity,login,phone)
+  }
+  const guide=status.signed&&!connection&&!errors.length&&!entry.chatOnly&&status.linked
+  const verify=status.signed&&connection&&!entry.owner&&!status.checked&&!status.mismatch&&!!connection.phone
+  const loginKey=identity?.view+'/'+login
+  useLayoutEffect(()=>{
+    if(!status.linked)setSide('')
+    if(!status.linked&&['ai','translation','loading'].includes(modal))setModal('')
+  },[status.linked,modal])
+  useLayoutEffect(()=>{
+    if(modal==='verify'||modal==='capture'&&!connection)setModal('')
+    setSide('')
+  },[loginKey])
+  useLayoutEffect(()=>{
+    if(modal==='verify'&&!verify||modal==='capture'&&!connection&&(!status.signed||!status.linked))setModal('')
+  },[verify,status.signed,status.linked,connection,modal])
   const manage=()=>go('accounts',{role:'assistant',tab:'accounts'})
   const ready=state==='ready'
   const unread=new Map(unreadByAssistant.map(r=>[r.account,r.count]))
@@ -294,9 +336,11 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
     }catch(e){notify(e.message)}
   }
   async function translate(match){
+    const source=identity
     dialog('loading')
     try{
       const {messages}=await call('workspace.thread',{threadId:match.threadId})
+      if(webSessions.get(row)?.identity!==source||entry?.login!==login)return close()
       const message=messages.findLast(m=>m.text&&!m.filename)
       if(!message)throw Error('最近的聊天记录中没有可翻译的文字。')
       setItem({messageId:message.id,original:message.text,contact:{account:row.code,threadId:match.threadId,id:match.customerId,name:match.name}})
@@ -327,10 +371,20 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
       {row&&<header class="wa-bar">
         <strong title={row.code}>{title(row)}</strong>
         {row.phoneTail&&<small>尾号 {row.phoneTail}</small>}
-        <button class={'wa-sync btn'+(connection&&!paused(connection)?' connected':'')} onClick={()=>dialog('capture')} title={errors[0]?.error} aria-label={connection?'采集状态':'开启采集'}>
-          <Radio/>{connection?captureLabel(connection):errors.length?'重新连接采集':'开启采集'}
+        {verify&&<button class="link wa-verify" onClick={()=>dialog('verify')}>核对号码</button>}
+        <button class={'wa-sync btn'+(status.healthy?' connected':guide?' primary':'')} onClick={()=>dialog('capture')}
+          disabled={!connection&&(!status.signed||!status.linked)} title={errors[0]?.error||(!connection&&!status.signed?'请先登录网页版':'')}
+          aria-label={connection?'采集状态':'开启采集'}>
+          <Radio/>{status.label}
         </button>
       </header>}
+      {guide&&<div class="wa-guide" role="status">
+        <span>已登录。开启采集后自动保存私聊，未匹配号码不建档。打开本人资料可自动填入号码。</span>
+        <button class="link" onClick={()=>webSessions.chatOnly(row)}>仅聊天</button>
+      </div>}
+      {entry?.check==='failed'&&<div class="wa-guide warning" role="alert">暂时无法核对账号。<button class="link" onClick={()=>webSessions.checkOwner(entry)}>重试核对</button></div>}
+      {status.mismatch&&<div class="wa-guide warning" role="alert">网页版与后台号码不一致，已暂停客户资料联动。{connection&&'原账号仍独立采集。'}请在网页版换回原账号或添加新账号。</div>}
+      {verify&&<div class="wa-guide" role="status">打开 WhatsApp 本人资料可自动核对号码，核对后可使用客户资料等工具。</div>}
       <div class="wa-body">
         <div ref={host} class="wa-viewport" data-state={state}>
           {!ready&&<div class="wa-start">
@@ -348,23 +402,24 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
             </>}
           </div>}
         </div>
-        {side&&row&&(side==='quick'?<QuickReplies key={row.code} {...{row,notify}} close={()=>setSide('')}/>:
+        {side&&row&&status.linked&&(side==='quick'?<QuickReplies key={row.code} {...{row,notify}} close={()=>setSide('')}/>:
           <CustomerCheck key={row.code+':'+(identity?.view||'')} {...{row,identity,ready,revision,openChat,go,translate}} initialPhone={heading&&heading.identity===identity?heading.phone:''} translation={side==='translate'} close={()=>setSide('')}/>)}
         {row&&<div class="wa-tools" role="navigation" aria-label="网页工具">
-          <button aria-pressed={side==='customer'} onClick={()=>toggle('customer')}><User/>客户资料</button>
-          <button aria-pressed={side==='quick'} onClick={()=>toggle('quick')}><Message/>快捷回复</button>
-          <button onClick={()=>dialog('ai')}><Robot/>AI 助手</button>
-          <button aria-pressed={side==='translate'} onClick={()=>toggle('translate')}><Languages/>翻译</button>
-          <button onClick={()=>back(row.code)}><History/>聊天记录</button>
+          <button disabled={!status.linked} aria-pressed={side==='customer'} onClick={()=>toggle('customer')}><User/>客户资料</button>
+          <button disabled={!status.linked} aria-pressed={side==='quick'} onClick={()=>toggle('quick')}><Message/>快捷回复</button>
+          <button disabled={!status.linked} onClick={()=>dialog('ai')}><Robot/>AI 助手</button>
+          <button disabled={!status.linked} aria-pressed={side==='translate'} onClick={()=>toggle('translate')}><Languages/>翻译</button>
+          <button disabled={status.mismatch||status.signed&&!status.linked} onClick={()=>back(row.code)}><History/>聊天记录</button>
         </div>}
       </div>
     </div>
-    {modal==='ai'&&row&&<Modal wide title={'AI 自动化 · 助理 '+row.code} close={close}>
+    {modal==='ai'&&row&&status.linked&&<Modal wide title={'AI 自动化 · 助理 '+row.code} close={close}>
       <AiAutomation fixed initial={row.code} {...{go,openChat,refresh,revision}}/>
     </Modal>}
     {modal==='loading'&&<Modal title="正在读取会话" close={close}/>}
-    {modal==='translation'&&item&&<InlineTranslation {...{item,close,go,notify}} saved={()=>refresh().catch(e=>notify(e.message))}/>}
-    {modal==='capture'&&row&&<Capture {...{row,connection,errors,close,notify,go,refresh}}/>}
+    {modal==='translation'&&item&&status.linked&&<InlineTranslation {...{item,close,go,notify}} saved={()=>refresh().catch(e=>notify(e.message))}/>}
+    {modal==='verify'&&verify&&<VerifyLogin key={loginKey} {...{row,connection,webLogin,close}}/>}
+    {modal==='capture'&&row&&(connection||status.signed)&&<Capture key={loginKey} {...{row,connection,errors,close,notify,go,refresh,webLogin,status}}/>}
     {modal==='add'&&<AddAccount {...{close,created}}/>}
     {modal==='settings'&&target&&<AccountOptions row={target} {...{rows,close,move}} session={webSessions.get(target)}
       save={async patch=>{if(await persist(rows.map(r=>r===target?{...r,...patch}:r)))close()}}
@@ -381,7 +436,9 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
   </section>
 }
 
-export function WebSwitch({open,count}) {
+export function WebSwitch({open,webSessions}) {
+  useWebUpdates(webSessions,true)
+  const count=webSessions.count
   return <div class="wa-switch">
     <strong><Messages/>会话记录</strong>
     <button onClick={open}><Monitor/>WhatsApp 网页版</button>

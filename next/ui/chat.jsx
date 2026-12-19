@@ -542,9 +542,10 @@ function SyncSummary({account,connections,login,notify,go,expandScope}) {
   const attention=rows.some(r=>r.historySync!=='scheduled'&&(r.canRetryArchive||r.historySync==='unsupported'))
   const paused=rows.some(r=>r.phase==='reconnecting'||r.archiveWaiting)
   const limited=rows.some(r=>r.archiveLimited)
-  const history=rows.some(r=>r.historyQueued>0||['requested','accepted','retrying'].includes(r.historySync)||r.recovering)
+  const scheduled=rows.some(r=>r.historySync==='scheduled')
+  const history=rows.some(r=>r.historyQueued>0||['requested','accepted','receiving','retrying'].includes(r.historySync)||r.recovering)
   const label=errors.length?'有连接已停止':paused?'正在恢复连接':attention?'历史需核对':
-    history?'正在同步历史':limited?'接收中 · 后台核对归档':!rows.length?'登录 WhatsApp':rows.length===1?'助理 '+rows[0].account+' 已连接':rows.length+' 个助理已连接'
+    history?'正在同步历史':scheduled?'历史待补收':limited?'接收中 · 后台核对归档':!rows.length?'登录 WhatsApp':rows.length===1?'助理 '+rows[0].account+' 已连接':rows.length+' 个助理已连接'
   const added=rows.reduce((n,r)=>n+r.added+(r.transport==='device'||r.phase==='waiting'?0:r.linked+r.pending),0)
   const discovered=rows.reduce((n,r)=>n+(r.directoryCount||0),0)
   const count=!added&&discovered?discovered+' 个会话':'新增 '+added+' 条'
@@ -2109,7 +2110,7 @@ export function Chat(props) {
     if(account)props.go('chat',{role:'assistant',account,synced:true})
   }
   return <div class="wa-shell" data-web={web}>
-    {props.active&&!web&&<WebSwitch open={enter} count={props.webSessions.count}/>}
+    {props.active&&!web&&<WebSwitch open={enter} webSessions={props.webSessions}/>}
     {enabled&&<WebWorkbench {...props} initial={lastWeb.current} remember={code=>lastWeb.current=code} back={back}/>}
     <ChatInbox {...props} active={props.active&&!web}/>
   </div>

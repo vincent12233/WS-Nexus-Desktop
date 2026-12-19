@@ -62,6 +62,30 @@ static class ConversationPortraitChecks
         Customers.Run(db,"customers.save",Args(new {name="撤权后匹配",phone=revoked}));
         Check(sql.Id("SELECT count(*) FROM wa_waiting_portrait")==0 &&
             sql.Id("SELECT count(*) FROM crm_profile WHERE avatar_data<>''")==1,"撤销媒体权限后不再转存头像");
+        // Simulate an older workspace where the customer write did not
+        // notify the receiver. No photo or name consent is needed to link.
+        const string last="+12025550888",directory="+12025550889";
+        for(int i=0;i<128;i++)
+            Assistant.Receive(sql,"B",$"+12025540{i:000}","first","2026-01-02 10:00",false,"历史记录");
+        Assistant.Receive(sql,"B",last,"last","2026-01-02 11:00",false,"最后一页");
+        Workspace.SavePrivateDirectory(sql,"B",1,[(directory,5)]);
+        foreach(string phone in new[]{last,directory})
+            sql.Exec("INSERT INTO ws_customer(name,phone,city,job,years,group_name,created_day) VALUES('已有客户',$p0,'','','','','2026-01-02')",phone);
+        var page=Assistant.WaitingPage(sql,"B",false,"",128);
+        Check(page.Count==128 && page.All(p=>!p.Matched),"首批没有同号档案");
+        var tail=Assistant.WaitingPage(sql,"B",false,page[^1].Phone,128);
+        Check(tail.Count==1 && tail[0]==(last,true) &&
+            Assistant.WaitingPage(sql,"B",true,"",128).Contains((directory,true)),"次页和仅目录的待关联会话");
+        Check(Assistant.WaitingPage(sql,"A",false,"",128).Count==0,"账号隔离");
+        using(var tx=db.BeginTransaction())
+        {
+            var write=new ModuleDb(db,tx);
+            Check(Assistant.LinkPending(write,last,"B")==1 && Assistant.LinkPending(write,last,"B")==0,"只移交一次");
+            Assistant.LinkPending(write,directory,"B");
+            tx.Commit();
+        }
+        Check(!Workspace.HasDirectory(sql,"B",directory) &&
+            sql.Id("SELECT count(*) FROM as_pending WHERE message IS NULL")==128,"保留未匹配消息");
         Console.WriteLine("会话头像 · 目录、同号跨助理隔离、撤权及补档检查通过");
     }
 }

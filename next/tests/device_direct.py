@@ -66,6 +66,7 @@ for await (const line of createInterface({input:process.stdin})) {
             const phone='+12025550124'
             const file={phone,key:'FILE',history:true,at:at-2,outgoing:false,caption:'pending photo',
                   mime:'text/plain',name:'incoming.txt',data:'aGk='}
+            emit('private-media',{...file,key:'CORRUPT',data:'!invalid'})
             emit('private-media',file)
             emit('private-media',{...file,caption:'',data:'bm8='})
             emit('desktop-change',{connectionId,phone,id:'FILE',at,change:'edit',body:'incorrect',outgoing:false})
@@ -152,6 +153,8 @@ def check(call, mode):
     call('device.start', ticket=ticket, **scope, confirm=True, background=True, send=True)
     assert not call('send.available', account='A', peer=OTHER)['available']
     until(lambda: call('assistant.history', threadId=target['threadId'], kind='file')['rows'])
+    # Live attachments may commit one poll ahead of the separate history page.
+    until(lambda: len(call('assistant.pending', account='A', all=True)['rows']) >= 2)
     rows = call('assistant.pending', account='A', all=True)['rows']
     assert [(r['phone'], r['body']) for r in rows] == [(CONTACT, '[附件]'), (CONTACT, 'hello')], rows
     files = call('assistant.history', threadId=target['threadId'], kind='file')['rows']
@@ -200,7 +203,7 @@ def check(call, mode):
     phase(ticket, 'ready')
     call('device.start', ticket=ticket, scope='all', media=True, confirm=True, background=True)
     until(lambda: any(r['body'] == 'old clip' for r in call('assistant.pending', account='A', all=True)['rows']))
-    assert call('device.list')['rows'][0]['mediaIssues'] == 1
+    assert call('device.list')['rows'][0]['mediaIssues'] == 2
     assert not call('workspace.snapshot')['contacts'][0]['unreadMessages']
     assert call('workspace.snapshot')['customerCount'] == 1
     pending = call('assistant.pending', account='A', phone=OTHER)['rows']

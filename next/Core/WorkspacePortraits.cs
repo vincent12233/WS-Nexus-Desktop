@@ -26,7 +26,8 @@ public static partial class Workspace
             SELECT t.id,c.id,c.version,($p3 AND {MissingName}),($p2 AND {MissingPortrait})
             FROM ws_customer c JOIN ws_thread t ON t.customer=c.id
             LEFT JOIN crm_profile p ON p.customer=c.id
-            WHERE t.account=$p0 AND c.phone=$p1 AND {Assistant.EligiblePhone} AND coalesce(p.locked,0)=0
+            WHERE t.account=$p0 AND c.phone=$p1 AND {Assistant.EligiblePhone}
+              AND {Assistant.UniqueProfile} AND coalesce(p.locked,0)=0
             """,r=>new PortraitTarget(peer,r.GetInt64(0),r.GetInt64(1),r.GetInt64(2),
                 r.GetBoolean(3),r.GetBoolean(4)),account,peer,photo,name).SingleOrDefault(t=>t.Name || t.Photo);
 

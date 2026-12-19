@@ -21,7 +21,7 @@ internal sealed class WebChatPane
     readonly Lazy<WebChatProfiles> profiles=new(()=>new WebChatProfiles());
     readonly DispatcherTimer activity=new() {Interval=TimeSpan.FromSeconds(1)};
     readonly WebChatSessions<WebView2> sites;
-    readonly SemaphoreSlim starting=new(2);
+    Func<string[],IReadOnlyDictionary<string,string>>? checkBindings;
     uint lastInput;
     int elapsed;
     bool checking,cleanupPending;
@@ -37,6 +37,18 @@ internal sealed class WebChatPane
         workspace.SizeChanged+=(_,_)=>{ Hide(); RequestLayout(); };
         activity.Tick+=(_,_)=>{
             CheckActivity();
+            if(elapsed%2==1 && sites.Visible is {Loaded:true} current)
+            {
+                Inspect(current);
+                ReadOwner(current);
+            }
+            foreach(var site in sites.Background(elapsed))
+            {
+                if(!sites.Live(site) || site==sites.Visible)continue;
+                if(sites.CanReduce(site,Environment.TickCount64))
+                    MemoryTarget(site,true);
+                Inspect(site);
+            }
             if(++elapsed>=10) { elapsed=0; CheckSessions(); }
         };
     }
@@ -58,6 +70,19 @@ internal sealed class WebChatPane
             _=report(site.View,"activity");
     }
 
+    // An inactive browser must keep scripts and sockets alive. Avoid memory
+    // transitions during a short visit to a dialog or a rapid account switch.
+    static void MemoryTarget(Site site,bool low)
+    {
+        try
+        {
+            if(site.Page.CoreWebView2 is not {} core)return;
+            core.MemoryUsageTargetLevel=low ? CoreWebView2MemoryUsageTargetLevel.Low : CoreWebView2MemoryUsageTargetLevel.Normal;
+            site.ReducedMemory=low;
+        }
+        catch(Exception) { /* Optional on older WebView2 runtimes. */ }
+    }
+
     // The offline page can be hidden or throttled. Keep checking all bindings
     // on the native clock, even when no chat is in the foreground.
     async void CheckSessions()
@@ -67,16 +92,23 @@ internal sealed class WebChatPane
         try
         {
             var snapshot=sites.Snapshot();
-            var expired=await Task.Run(()=>snapshot.Where(s=>!s.Authorized()).ToHashSet());
+            var check=checkBindings;
+            if(check==null || snapshot.Length==0)return;
+            IReadOnlyDictionary<string,string>? valid=null;
+            try { valid=await Task.Run(()=>check(snapshot.Select(s=>s.Account).ToArray())); }
+            catch(Exception) { /* Fail closed if the unlocked session cannot be verified. */ }
             foreach(var site in snapshot)
             {
                 if(!sites.Live(site))continue;
-                if(expired.Contains(site)) { Remove(site,"closed"); continue; }
+                if(!site.Authorized(valid)) { Remove(site,"closed"); continue; }
                 try
                 {
                     if(site.StartupExpired(Environment.TickCount64)) { Failed(site); continue; }
-                    if(site.Loaded && site.Page.CoreWebView2 is { IsSuspended:true } core)core.Resume();
-                    if(site.Loaded)Inspect(site);
+                    if(site.Loaded && site.Page.CoreWebView2 is { IsSuspended:true } core)
+                    {
+                        core.Resume();
+                        site.ReducedMemory=false;
+                    }
                 }
                 catch(Exception) { Failed(site); }
             }
@@ -114,6 +146,9 @@ internal sealed class WebChatPane
             return false;
         }
         if(!sites.Select(site))return false;
+        if(site.ReducedMemory)MemoryTarget(site,false);
+        StartQueued();
+        if(!sites.Live(site))return false;
         var page=site.Page;
         page.Margin=new Thickness(bounds.X,bounds.Y,0,0);
         page.Width=bounds.Width;
@@ -137,6 +172,7 @@ internal sealed class WebChatPane
         if(sites.Count==0)
         {
             activity.Stop();
+            checkBindings=null;
             lastInput=0;
         }
         if(state!=null)_=report(site.View,state);
@@ -172,7 +208,7 @@ internal sealed class WebChatPane
         cleanupPending=false;
     }
 
-    internal void Open(string account,string key,string view,Func<bool> authorized)
+    internal void Open(string account,string key,string view,Func<string[],IReadOnlyDictionary<string,string>> bindings)
     {
         if(sites.Matches(key,view))return;
         if(cleanupPending)ForgetAll();
@@ -181,26 +217,32 @@ internal sealed class WebChatPane
             HorizontalAlignment=HorizontalAlignment.Left, VerticalAlignment=VerticalAlignment.Top,
             Visibility=Visibility.Collapsed, AllowDrop=true, Opacity=0, IsHitTestVisible=false, IsTabStop=false
         };
-        var site=sites.Add(account,key,view,page,authorized);
+        sites.Add(account,key,view,page,folder);
+        checkBindings??=bindings;
         surface.Children.Add(page);
         activity.Start();
-        _=InitializeAsync(site,folder);
+        StartQueued();
     }
 
     void Failed(Site site)=>Remove(site,"failed");
 
-    async Task InitializeAsync(Site site,string folder)
+    void StartQueued()
     {
-        // Stagger browser creation on unlock without evicting other pages.
-        await starting.WaitAsync();
+        while(sites.TakeStart() is {} site)_=InitializeAsync(site);
+    }
+
+    async Task InitializeAsync(Site site)
+    {
         var page=site.Page;
+        var folder=site.Folder;
+        var lifetime=site.Lifetime.Token;
         try
         {
             if(!sites.Live(site))return;
             // A blocked WebView2 startup must not hold up every other assistant.
             var env=await CoreWebView2Environment.CreateWithOptionsAsync(null,folder,
                 new CoreWebView2EnvironmentOptions { ExclusiveUserDataFolderAccess=true })
-                .AsTask().WaitAsync(TimeSpan.FromSeconds(45));
+                .AsTask().WaitAsync(TimeSpan.FromSeconds(45),lifetime);
             if(!sites.Live(site))return;
             // A machine policy can override the requested data directory. Do
             // not load the site if the runtime substituted a shared profile.
@@ -212,7 +254,7 @@ internal sealed class WebChatPane
             }
             var options=env.CreateCoreWebView2ControllerOptions();
             options.IsInPrivateModeEnabled=false;
-            await page.EnsureCoreWebView2Async(env,options).AsTask().WaitAsync(TimeSpan.FromSeconds(45));
+            await page.EnsureCoreWebView2Async(env,options).AsTask().WaitAsync(TimeSpan.FromSeconds(45),lifetime);
             if(!sites.Live(site))return;
             var core=page.CoreWebView2;
             core.Settings.IsWebMessageEnabled=false;
@@ -222,11 +264,17 @@ internal sealed class WebChatPane
             core.Settings.AreDevToolsEnabled=false;
             core.Settings.IsBuiltInErrorPageEnabled=false;
             ulong? navigation=null;
-            core.NavigationStarting+=(_,e)=>{
+            core.NavigationStarting+=(sender,e)=>{
                 if(!sites.Live(site) || !WebChatPolicy.IsPage(e.Uri))
                 {
                     e.Cancel=true;
                     return;
+                }
+                if(site.Loaded)
+                {
+                    site.Login++;
+                    site.OwnerPhone=site.Presence="";
+                    _=report(site.View,"navigation");
                 }
                 navigation=e.NavigationId;
             };
@@ -263,7 +311,7 @@ internal sealed class WebChatPane
                     page.DispatcherQueue.TryEnqueue(()=>{ if(navigation==id)Failed(site); });
                     return;
                 }
-                site.Loaded=true;
+                site.FirstLoad.TrySetResult();
                 page.Opacity=1;
                 page.IsHitTestVisible=page.IsTabStop=sites.Visible==site;
                 _=report(site.View,"ready");
@@ -271,9 +319,17 @@ internal sealed class WebChatPane
             };
             site.BeginNavigation(Environment.TickCount64);
             core.Navigate(WebChatPolicy.Home);
+            // Creating the controller is only the start of page loading. Stagger
+            // the expensive navigation phase, without waiting on a slow network.
+            try { await site.FirstLoad.Task.WaitAsync(TimeSpan.FromSeconds(4),lifetime); }
+            catch(TimeoutException) { /* The separate 60-second watchdog remains active. */ }
         }
         catch(Exception) { Failed(site); }
-        finally { starting.Release(); }
+        finally
+        {
+            sites.Started(site);
+            if(sites.Count!=0)surface.DispatcherQueue.TryEnqueue(StartQueued);
+        }
     }
 
     // Only a fixed state and an optional unread count cross this boundary. Never extract a QR value,
@@ -282,6 +338,7 @@ internal sealed class WebChatPane
     {
         if(site.Inspecting || !sites.Live(site))return;
         site.Inspecting=true;
+        int login=site.Login;
         try
         {
             var core=site.Page.CoreWebView2;
@@ -299,14 +356,47 @@ internal sealed class WebChatPane
             var state=value switch { "\"signed\""=>"signed","\"offline\""=>"offline","\"pair\""=>"pair",_=>"unknown" };
             if(value.Length is >=10 and <=15 && value.StartsWith("\"signed-",StringComparison.Ordinal) &&
                 value[^1]=='"' && value[8..^1].All(char.IsAsciiDigit))state=value[1..^1];
-            if(sites.Live(site) && WebChatPolicy.IsPage(core.Source) && site.Presence!=state)
+            if(sites.Live(site) && login==site.Login && WebChatPolicy.IsPage(core.Source) && site.Presence!=state)
             {
+                if(state=="pair"){site.Login++;site.OwnerPhone="";}
                 site.Presence=state;
                 await report(site.View,state);
             }
         }
-        catch(Exception) { if(sites.Live(site)) { site.Presence=""; await report(site.View,"unknown"); } }
+        catch(Exception)
+        {
+            if(sites.Live(site) && site.Login==login && site.Presence!="unknown")
+            {
+                site.Presence="unknown";
+                await report(site.View,"unknown");
+            }
+        }
         finally { site.Inspecting=false; }
+    }
+
+    // A background or replaced tab cannot supply identity evidence.
+    async void ReadOwner(Site site)
+    {
+        if(site.ReadingOwner || !site.Presence.StartsWith("signed",StringComparison.Ordinal))return;
+        site.ReadingOwner=true;
+        int login=site.Login;
+        long layout=LayoutVersion;
+        try
+        {
+            var core=site.Page.CoreWebView2;
+            bool Current()=>login==site.Login && layout==LayoutVersion && sites.Interactive(site) &&
+                owner.AppWindow.IsVisible && WebChatPolicy.IsPage(core.Source) &&
+                site.Presence.StartsWith("signed",StringComparison.Ordinal);
+            if(!Current())return;
+            var value=await core.ExecuteScriptAsync(WebChatPolicy.VisibleOwner).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+            if(!Current() || value.Length>18)return;
+            string phone=JsonSerializer.Deserialize<string>(value)??"";
+            if(!WebChatPolicy.IsOwner(phone) || phone==site.OwnerPhone)return;
+            site.OwnerPhone=phone;
+            await report(site.View,"owner:"+phone);
+        }
+        catch(Exception) { /* A page change or timeout leaves manual verification available. */ }
+        finally { site.ReadingOwner=false; }
     }
 
     // While the user has the lookup panel open, return a visible phone-shaped heading as an editable
@@ -314,6 +404,8 @@ internal sealed class WebChatPane
     internal async Task<string> CandidateAsync(string view)
     {
         if(sites.Visible is not {Loaded:true} site || site.View!=view)return "";
+        var layout=LayoutVersion;
+        int login=site.Login;
         var page=site.Page;
         if(!WebChatPolicy.IsPage(page.CoreWebView2.Source))return "";
         var value=await page.CoreWebView2.ExecuteScriptAsync("""
@@ -324,7 +416,8 @@ internal sealed class WebChatPane
               return /^\+[1-9]\d{6,14}$/.test(first)?first:'';
             })()
             """).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
-        if(!sites.Interactive(site) || value.Length>20)return "";
+        if(!sites.Interactive(site) || layout!=LayoutVersion || site.Login!=login ||
+            !WebChatPolicy.IsPage(page.CoreWebView2.Source) || value.Length>20)return "";
         string? phone=JsonSerializer.Deserialize<string>(value);
         return phone is {Length:>=8 and <=16} && phone[0]=='+' && phone[1]!='0' &&
             phone[1..].All(char.IsAsciiDigit)?phone:"";

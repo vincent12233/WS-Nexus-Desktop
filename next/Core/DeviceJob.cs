@@ -38,6 +38,8 @@ internal sealed partial class DeviceImport
         string lastComplete="";
         bool receiveMedia,send,sendFiles,recovering,suggestFill;
         readonly bool includeArchived;
+        readonly string? webPhone;
+        static InvalidOperationException WrongWebLogin()=>new("网页版与采集号码不一致，未开始接收。请核对本人号码。");
         int archivedReceived,liveReceived,historyReceived;
         readonly HashSet<string> directoryPhones=new(StringComparer.Ordinal);
         string lastHistory="",lastLive="";
@@ -60,13 +62,14 @@ internal sealed partial class DeviceImport
         public bool Finished=>phase=="done" || (!manage && phase=="offline" && status!="SCAN_QR_CODE");
         public Transfer? Sending {get;set;}
         public object Progress(string? image=null)=>new {
-            ticket=Ticket,approval=ApprovalVersion,account=Account,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
+            ticket=Ticket,approval=ApprovalVersion,account=Account,generation=access.Generation,role=Role,image,phase=Restoring?"reconnecting":phase,status,phone,completed,discovered=rooms?.Catalog.Count??visited.Count,
             watching=rooms?.Watching.Keys.ToArray(),catalogReady=rooms!=null&&Ready(rooms),notice=rooms?.Notice,
             mediaRooms=rooms?.Watching.Values.Where(g=>g.Media).Select(g=>g.Id).ToArray(),
             linked,pending,duplicate,skipped=skipped+(direct?.FilteredRows??0),invalid=invalid+(direct?.InvalidRows??0),
             excluded,rounds,lastComplete,added,liveStatus=events?.Status,recovering=recovering&&phase=="syncing",
             includeArchived,archivedReceived,lastHistory,lastLive,historySync=direct?.HistorySync,mediaIssues=direct?.MediaIssues??client?.MediaIssues??0,
-            directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
+            historyAttempt=direct?.HistoryAttempt,historyProgress=direct?.HistoryProgress,historyGap=direct?.HistoryGap,
+            historyWaitSeconds=direct?.HistoryWaitSeconds,directoryCount=directoryPhones.Count,historyQueued=direct?.HistoryQueued??0,liveReceived,historyReceived,
             canRetryArchive=direct?.CanRetryArchive??false,followCustomers,customerCount=known?.Count,
             archiveWaiting=direct?.ArchiveWaiting??false,archiveLimited=direct?.ArchiveLimited??false,
             autoResume=AutoResume,fillWhenLinked=FillWhenLinked,portraits,portraitsSaved,profileNames,namesSaved,background=Background,interval,retries,peer=contact?.Phone??"",knownOnly=known!=null,send,sendFiles,media=receiveMedia,transport=Direct?"device":"waha",
@@ -135,6 +138,14 @@ internal sealed partial class DeviceImport
         public Job(SqliteConnection db,Access access,JsonElement args,bool useDevice)
         {
             this.access=access;
+            if(args.TryGetProperty("webPhone",out var owner))
+            {
+                if(access.Role!="assistant" || owner.ValueKind!=JsonValueKind.String ||
+                   owner.GetString() is not string number || !ValidPhone(number) ||
+                   access.Phone!="" && access.Phone!=number || useDevice && args.Text("me",24)!=number)
+                    throw WrongWebLogin();
+                webPhone=number;
+            }
             includeArchived=args.Flag("includeArchived");
             if(includeArchived && (!useDevice || !access.Archive || access.IsSeat))throw Changed();
             manage=args.Flag("manage") || useDevice;
@@ -175,6 +186,7 @@ internal sealed partial class DeviceImport
                 throw new InvalidOperationException("配对码已隐藏，请重新核对。");
             if(Read(sql,access.Account)!=access) throw Changed();
             if(phone=="") return;
+            if(webPhone!=null && phone!=webPhone)throw WrongWebLogin();
             if(access.Phone!="" && access.Phone!=phone)
                 throw new InvalidOperationException("登录身份与原账号不符。换号请使用新账号编号。");
             if(sql.Id("SELECT 1 FROM wa_identity WHERE phone=$p0 AND account<>$p1",phone,access.Account)==1)
@@ -189,6 +201,13 @@ internal sealed partial class DeviceImport
         {
             if(args.Flag("includeArchived")!=includeArchived)throw Changed();
             if(!args.Flag("confirm") || phase!="ready") throw new InvalidOperationException("请核对当前登录身份及读取范围。");
+            // A foreground web comparison cannot replace device authentication.
+            // Check both again before granting access or saving a resume plan.
+            if(webPhone!=null || args.TryGetProperty("webPhone",out _))
+            {
+                if(webPhone==null || phone!=webPhone || !args.TryGetProperty("webPhone",out var owner) ||
+                   owner.ValueKind!=JsonValueKind.String || owner.GetString()!=webPhone)throw WrongWebLogin();
+            }
             if(access.IsSeat && (args.Text("role")!=Role || args.Text("scope")!="rooms" || args.Text("peer")!="" ||
                 !args.Flag("background") || args.Int("interval")!=0))throw Changed();
             var scope=access.IsSeat?null:Scope(args,phone);

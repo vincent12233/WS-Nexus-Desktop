@@ -218,3 +218,20 @@ test('private name capture returns only the public label and needs no media acce
     assert.equal(packets.pop().result,'unavailable');
     assert.equal(images,0);
 });
+
+test('private capture distinguishes a network failure from a hidden or missing portrait',async t=>{
+    const {helper,socket,packets}=fixture();
+    socket.profilePictureUrl=async()=>'https://pps.whatsapp.net/preview';
+    let status;
+    t.mock.method(globalThis,'fetch',async()=>new Response(null,{status}));
+    for(const [code,expected] of [[503,'transient'],[429,'limited'],[403,undefined],[404,undefined]]){
+        status=code;
+        await helper.lookup(capture);
+        const row=packets.pop();
+        assert.equal(row.retryPhoto,expected);
+        assert.equal(row.data,'');
+    }
+    status=503;
+    await helper.lookup(portrait);
+    assert.equal(packets.pop().retryPhoto,undefined);
+});

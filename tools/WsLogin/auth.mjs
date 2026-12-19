@@ -36,7 +36,19 @@ export function openAuth(folder,key) {
     }
     return {
         historyRequested:()=>saved.historyRequested??0,
-        markHistoryRequested(time){saved.historyRequested=time;persist();},
+        // Store the next retry number with the cooldown, never a request
+        // identifier, message or permission to resume a previous scope.
+        historyRetry:()=>saved.historyRetry??0,
+        markHistoryRequested(time,nextRetry=0){
+            saved.historyRequested=time;
+            saved.historyRetry=nextRetry;
+            persist();
+        },
+        clearHistoryRetry(){
+            if(!saved.historyRetry)return;
+            delete saved.historyRetry;
+            persist();
+        },
         archive:()=>saved.archive??[],
         saveArchive(rows){saved.archive=rows;persist();},
         state:{creds:saved.creds,keys:{

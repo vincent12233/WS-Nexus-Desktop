@@ -93,3 +93,7 @@
 .wa-who .wa-issue { color:var(--warning,var(--ink)); font-weight:600 }
 .wa-stats { grid-column:1/-1; width:100% }
 .wa-stats summary { cursor:pointer; color:var(--accent); padding:6px 0 }
+.wa-guide { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 16px; background:var(--selected); color:var(--body); font-size:13px; line-height:1.5 }
+.wa-guide .link,.wa-verify { flex-shrink:0 }
+.wa-guide.warning { background:color-mix(in srgb,var(--warning) 10%,var(--paper)); color:var(--ink) }
+.wa-tools button:disabled { opacity:.5; cursor:not-allowed }

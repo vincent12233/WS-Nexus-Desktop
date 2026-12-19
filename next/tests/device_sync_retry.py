@@ -59,7 +59,7 @@ def check(call, runtime):
     connection = device.commands("sync-settings")[0]["connectionId"]
     refuse(progress()["approval"])
     refuse(status("unsupported")["approval"])
-    failures = ("directory-error", "scheduled", "recent", "phone-offline", "declined", "timeout", "error", "expired", "empty", "busy")
+    failures = ("partial", "directory-error", "scheduled", "recent", "phone-offline", "declined", "timeout", "error", "expired", "empty", "busy")
     for count, failure in enumerate(failures, 1):
         failed = status(failure)
         assert failed["canRetryArchive"]
@@ -69,7 +69,7 @@ def check(call, runtime):
         refuse(approval)
         commands = wait(lambda: device.commands(RETRY), lambda rows: len(rows) >= count)
         assert commands[-1] == {"action": RETRY, "connectionId": connection}, commands
-        for result in ("requested", "accepted", "received"):
+        for result in ("requested", "accepted", "receiving", "received"):
             refuse(status(result)["approval"])
         assert len(device.commands(RETRY)) == count
 
@@ -106,8 +106,12 @@ def check(call, runtime):
 def check_ui(context, home, runtime):
     with opened_device(context, home, runtime) as (page, device, _):
         row = page.locator(".device-row").filter(has_text="助理 A")
-        device.emit("private-sync", result="scheduled")
-        expect(row).to_contain_text("满 15 分钟后会自动补收一次")
+        device.emit("private-sync", result="receiving", progress=40)
+        expect(row).to_contain_text("正在接收手机历史 40%")
+        device.emit("private-sync", result="receiving", gap=True, progress=100)
+        expect(row).to_contain_text("正在等待缺少的批次")
+        device.emit("private-sync", result="scheduled", gap=True, attempt=2, delaySeconds=1755)
+        expect(row).to_contain_text("约 30 分钟后自动补收（第 2 次）")
         assert not device.commands(RETRY)
         device.emit("private-sync", result="phone-offline")
         expect(row).to_contain_text("手机离线")

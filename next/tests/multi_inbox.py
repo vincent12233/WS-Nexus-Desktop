@@ -54,6 +54,12 @@ def check(call, runtime):
     print(f"{ACCOUNTS} devices, {ACCOUNTS*PAGES*PER_PAGE} history messages in {monotonic()-start:.2f}s, "
           f"longest device.list call {1000*max(samples):.0f} ms")
     assert call("workspace.snapshot")["customerCount"] == 0
+    bindings = [dict(account=code, generation=1, owner=f"+120255502{n:02}") for n, code in enumerate(devices)]
+    now = monotonic()
+    queue = call("assistant.replyQueue", bindings=bindings, details=True)
+    print(f"Waiting reply scan {(monotonic()-now)*1000:.0f} ms")
+    assert queue["total"] == ACCOUNTS and {r["account"] for r in queue["rows"]} == set(devices)
+    assert all(r["messages"] == PAGES*PER_PAGE+1 and not r["threadId"] for r in queue["rows"])
     for code, device in devices.items():
         pending = call("assistant.pending", account=code, phone=CONTACT)
         assert pending["total"] == PAGES*PER_PAGE+1

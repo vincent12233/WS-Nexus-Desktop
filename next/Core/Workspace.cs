@@ -391,7 +391,15 @@ public static partial class Workspace
             int listId=args.Int("listId");
             if (listId>0) Add("t.customer IN (SELECT customer FROM crm_member WHERE list=?)",listId);
             if (Flag(args,"draftOnly")) filters.Add("t.id IN(SELECT id FROM ws_thread WHERE draft<>'' UNION SELECT thread FROM as_draft_file)");
-            if (Flag(args,"replyOnly")) filters.Add("EXISTS(SELECT 1 FROM ws_message m WHERE m.id=t.last_message AND m.outgoing=0)");
+            if (Flag(args,"replyOnly")) filters.Add("""
+                (SELECT m.outgoing FROM ws_message m INDEXED BY as_order
+                    LEFT JOIN wa_delivery d ON d.message=m.id
+                    WHERE m.thread=t.id AND (m.outgoing=0 OR coalesce(d.ack,1)>0)
+                      AND NOT EXISTS(SELECT 1 FROM maintenance_cleared WHERE message=m.id)
+                      AND NOT EXISTS(SELECT 1 FROM as_pending p JOIN wa_change ch ON ch.pending=p.id
+                          WHERE p.message=m.id AND ch.kind='revoke')
+                    ORDER BY m.stamp DESC,m.id DESC LIMIT 1)=0
+                """);
             if (Flag(args, "unreadOnly")) filters.Add("t.unread=1");
             if (Flag(args, "pending")) filters.Add("t.id IN(SELECT thread FROM ws_review WHERE result IS NULL)");
             const string from = " FROM ws_thread t JOIN ws_customer c ON c.id=t.customer";

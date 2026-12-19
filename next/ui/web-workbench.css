@@ -90,10 +90,28 @@
 }
 .wa-peer { display:flex; gap:10px; align-items:center }
 .wa-peer .avatar { width:36px; height:36px; border-radius:50%; object-fit:cover }
-.wa-who .wa-issue { color:var(--warning,var(--ink)); font-weight:600 }
+.wa-who .wa-issue { color:var(--alert); font-weight:600 }
 .wa-stats { grid-column:1/-1; width:100% }
 .wa-stats summary { cursor:pointer; color:var(--accent); padding:6px 0 }
 .wa-guide { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 16px; background:var(--selected); color:var(--body); font-size:13px; line-height:1.5 }
 .wa-guide .link,.wa-verify { flex-shrink:0 }
-.wa-guide.warning { background:color-mix(in srgb,var(--warning) 10%,var(--paper)); color:var(--ink) }
+.wa-guide.warning { background:var(--tint); color:var(--ink) }
 .wa-tools button:disabled { opacity:.5; cursor:not-allowed }
+
+.wa-reminder { display:flex; align-items:center; justify-content:center; gap:5px; flex-wrap:wrap; padding:8px 4px; color:var(--accent); background:var(--selected); border-radius:var(--radius); font-size:13px }
+.wa-reminder svg { width:17px; height:17px }
+.wa-reminder small { flex-basis:100%; color:inherit; text-align:center }
+.wa-reminder[data-late=true] { color:var(--ink); background:var(--tint); box-shadow:inset 3px 0 var(--warm) }
+.wa-accounts .wa-reply-count { color:var(--accent); font-weight:600 }
+.wa-replies { display:grid; gap:12px; min-width:0 }
+.wa-reply-scope,.wa-reply-pages { display:flex; align-items:center; justify-content:space-between; gap:14px }
+.wa-reply-scope select { min-width:0; flex:1 }
+.wa-replies p,.wa-replies small { color:var(--body); font-size:13px; line-height:1.55 }
+.wa-reply-list { max-height:50vh; overflow:auto }
+.wa-reply-list button { display:grid; width:100%; grid-template-columns:minmax(0,1fr) auto 18px; align-items:center; gap:10px; padding:12px 8px; text-align:left; border-bottom:1px solid var(--rule) }
+.wa-reply-list button:hover,.wa-reply-list button:focus-visible,.wa-reminder:hover { background:var(--selected); color:var(--accent) }
+.wa-reply-list span { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere }
+.wa-reply-list time { font-size:12px; color:var(--quiet); font-variant-numeric:tabular-nums }
+.wa-reply-list time[data-late=true] { background:var(--tint); color:var(--alert); font-weight:600; padding:4px 7px; border-radius:6px }
+.wa-reply-list svg { width:16px; height:16px; color:var(--quiet) }
+.wa-replies .wa-reply-warning { color:var(--alert); font-weight:600 }

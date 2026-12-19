@@ -478,7 +478,8 @@ def check_chat_sync(context, home, runtime):
 
 
 if __name__ == "__main__":
-    with temporary_device(FAKE.replace("'desktop-retry-sync'", "'desktop-retry-sync','media-send'")) as runtime:
+    # Media-enabled assistants also request a portrait in the background.
+    with temporary_device(FAKE.replace("'desktop-retry-sync'", "'desktop-retry-sync','media-send','desktop-contact'")) as runtime:
         with TemporaryDirectory() as home, workspace(home, create=True) as call:
             check(call, runtime)
         with TemporaryDirectory() as home, sync_playwright() as playwright:

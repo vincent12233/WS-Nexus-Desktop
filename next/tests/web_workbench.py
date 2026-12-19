@@ -415,6 +415,29 @@ def check(context, home, runtime):
         customer.get_by_label("常用语").fill("收到，谢谢")
         click("添加常用语", customer)
         expect(customer.get_by_text("收到，谢谢", exact=True)).to_be_visible()
+        expect(customer).to_contain_text(SELF)
+        expect(customer).to_contain_text(CONTACT)
+        page.evaluate("""() => {
+            window.copied = []
+            Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>copied.push(text)}})
+        }""")
+        # Change the visible chat between rendering the panel and clicking copy.
+        customer.get_by_role("button", name="复制", exact=True).evaluate(
+            "(button,peer)=>{window.heading=peer;button.click()}", OTHER)
+        expect(customer.get_by_role("alert")).to_contain_text("未复制")
+        expect(customer).to_contain_text(OTHER)
+        assert not page.evaluate("copied.length")
+        click("复制", customer)
+        page.wait_for_function("copied.length===1")
+        assert page.evaluate("copied") == ["收到，谢谢"] and not device.commands("send")
+        page.evaluate("phone=>window.heading=phone", CONTACT)
+        for n in range(5):
+            customer.get_by_label("常用语", exact=True).fill(f"Quick {n}")
+            click("添加常用语", customer)
+            expect(customer.get_by_text(f"Quick {n}", exact=True)).to_be_visible()
+        customer.get_by_label("搜索常用语").fill("quick 2")
+        expect(customer.get_by_role("button", name="复制", exact=True)).to_have_count(1)
+        expect(customer).to_contain_text("Quick 2")
         click("关闭快捷回复", customer)
         click("账号设置 A", accounts)
         click("清除网页登录", page)
@@ -467,7 +490,7 @@ def check(context, home, runtime):
         page.evaluate("view => webStatus(view,'failed')", other)
         live(reopened)
         unlinked = "+12025550156"
-        device.private("仅助理 A", phone=unlinked, key="PARALLEL")
+        device.private("仅助理 A", phone=unlinked, key="PARALLEL", at=int(time())-1200)
         second_device.private("仅助理 B", phone=unlinked, key="PARALLEL")
         with workspace(home) as peer:
             for code in ("A", "B"):
@@ -500,6 +523,37 @@ def check(context, home, runtime):
         click("切换到助理 B", accounts)
         layout(other)
         page.evaluate("([v,n]) => webOwner(v,n)", [other, OTHER])
+        # The reminder is independent of WebView unread counts. Heading text
+        # never selects the recipient. Both views stay open through navigation.
+        reminder = accounts.locator(".wa-reminder")
+        queue = page.get_by_role("dialog", name="待回复", exact=True)
+        expect(reminder).to_have_attribute("data-late", "true")
+        reminder.click()
+        shared = queue.locator(".wa-reply-list button").filter(has_text=unlinked)
+        expect(shared).to_have_count(2)
+        expect(shared.first).to_contain_text("助理 A")
+        assert "仅助理" not in queue.inner_text()
+        if shots:
+            page.wait_for_timeout(280)
+            page.screenshot(path=shots / "waiting-replies.png")
+        # An identity change while the queue is open must remove the stale
+        # account immediately, without hiding the verified account.
+        page.evaluate("([v,n]) => webOwner(v,n)", [reopened, OTHER])
+        expect(shared).to_have_count(1)
+        expect(shared.first).to_contain_text("助理 B")
+        page.evaluate("([v,n]) => webOwner(v,n)", [reopened, SELF])
+        expect(shared).to_have_count(2)
+        queue.get_by_label("待回复账号").select_option("A")
+        expect(shared).to_have_count(1)
+        shared.click()
+        expect(chat.locator(".messages")).to_contain_text("仅助理 A")
+        expect(chat.locator(".messages")).not_to_contain_text("仅助理 B")
+        live(reopened,other)
+        click("WhatsApp 网页版", page)
+        layout(reopened)
+        expect(reminder).to_have_attribute("data-late", "true")
+        click("切换到助理 B", accounts)
+        layout(other)
         click("客户资料", page.locator(".wa-tools"))
         expect(customer.get_by_text("待关联", exact=True)).to_be_visible()
         expect(customer).to_contain_text("本账号已有 1 条私聊待关联")
@@ -515,6 +569,17 @@ def check(context, home, runtime):
         expect(photo).to_have_count(0)
         expect(customer.get_by_text("客户中心新档", exact=True)).to_have_count(0)
         click("关闭客户核对", customer)
+        live(reopened,other)
+        # A late CRM match now opens the correct linked thread instead.
+        reminder.click()
+        queue.get_by_label("待回复账号").select_option("B")
+        linked = queue.locator(".wa-reply-list button").filter(has_text="客户中心新档")
+        expect(linked).to_have_count(1)
+        linked.click()
+        expect(chat.locator(".messages")).to_contain_text("仅助理 B")
+        expect(chat.locator(".messages")).not_to_contain_text("仅助理 A")
+        click("WhatsApp 网页版", page)
+        layout(other)
         live(reopened,other)
         # Manage a third, fresh account without terminating either running account.
         click("添加账号", accounts)

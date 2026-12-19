@@ -133,7 +133,7 @@ public static partial class Workspace
     internal sealed record Quote(string Id,bool Outgoing,string Text);
     internal sealed record Outbound(int ThreadId,string Account,long Generation,string Phone,string Text,
         string Filename,byte[]? Bytes,string Operation,string Name,int CustomerId,string Draft,string FileToken,
-        Quote? ReplyTo,string? UnconfirmedAt=null)
+        Quote? ReplyTo,string? UnconfirmedAt=null,string? RepeatAt=null)
     {
         internal bool MatchesRecipient(ModuleDb sql)=>ThreadId==0?
             WaitingRecipient(sql,Account,Phone,Generation,Bytes!=null):sql.Id("""
@@ -142,9 +142,43 @@ public static partial class Workspace
             JOIN as_auth a ON a.account=m.code AND a.archive=1 AND ($p5=0 OR a.media=1)
             WHERE t.id=$p0 AND t.customer=$p1 AND t.account=$p2 AND c.phone=$p3 AND c.archived=0
             """,ThreadId,CustomerId,Account,Phone,Generation,Bytes!=null)==1;
-        public object Preview()=>new {ThreadId,Account,Generation,Phone,Text,Filename,Operation,Name,UnconfirmedAt,size=Bytes?.Length??0,
+        public object Preview(string sender)=>new {ThreadId,Account,Generation,Phone,sender,Text,Filename,Operation,Name,UnconfirmedAt,RepeatAt,size=Bytes?.Length??0,
             quote=ReplyTo==null || UnconfirmedAt!=null?null:new {ReplyTo.Text,ReplyTo.Outgoing}};
         public override string ToString()=>"单条回复";
+    }
+
+    // Look up captured outgoing messages only. A local note or an incoming
+    // message with the same text must never count as an online reply.
+    sealed record RecentReply(long Id,string Stamp,bool Pending);
+    static RecentReply? FindRepeat(ModuleDb sql,Outbound item)
+    {
+        var now=DateTime.Now;
+        string Stamp(DateTime value)=>value.ToString("yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture);
+        // Match the actual bytes, even if the attachment was renamed. Keep
+        // the comparison inside SQLite and out of the preview and logs.
+        return sql.Rows(item.ThreadId==0?"""
+            SELECT p.id,p.stamp,coalesce(d.ack,1)=0 pendingAck
+            FROM as_pending p INDEXED BY as_waiting
+            LEFT JOIN wa_pending_ack d ON d.pending=p.id
+            LEFT JOIN wa_waiting_media f ON f.pending=p.id
+            WHERE p.account=$p0 AND p.phone=$p1 AND p.message IS NULL AND p.outgoing=1
+              AND p.stamp BETWEEN $p2 AND $p3 AND p.external GLOB 'wa:*'
+              AND coalesce(d.ack,1)>=0 AND trim(p.body,char(9,10,13,32))=$p4 AND f.attachment IS $p5
+              AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=p.id AND (kind='revoke' OR preserved=1))
+            ORDER BY pendingAck DESC,p.stamp DESC,p.id DESC LIMIT 1
+            """:$"""
+            SELECT p.id,m.stamp,coalesce(d.ack,1)=0 pendingAck
+            FROM ws_message m INDEXED BY as_order CROSS JOIN as_pending p ON p.message=m.id
+            LEFT JOIN wa_delivery d ON d.message=m.id
+            LEFT JOIN as_meta f ON f.message=m.id
+            WHERE m.thread=$p6 AND m.outgoing=1 AND p.account=$p0 AND p.phone=$p1 AND p.outgoing=1
+              AND m.stamp BETWEEN $p2 AND $p3 AND p.external GLOB 'wa:*'
+              AND coalesce(d.ack,1)>=0 AND trim(m.body,char(9,10,13,32))=$p4 AND f.attachment IS $p5
+              AND {AvailableEvidence}
+            ORDER BY pendingAck DESC,m.stamp DESC,p.id DESC LIMIT 1
+            """,r=>new RecentReply(r.GetInt64(0),r.GetString(1),r.GetBoolean(2)),
+            item.Account,item.Phone,Stamp(now.AddMinutes(-5)),Stamp(now.AddMinutes(5)),
+            item.Text==""?"[附件]":item.Text,item.Bytes,item.ThreadId).SingleOrDefault();
     }
 
     sealed record Approval(string Operation,string Fingerprint,long Expires);
@@ -178,14 +212,28 @@ public static partial class Workspace
         }
         else if(item.Bytes!=null && item.Text.Length>1024)
             throw new InvalidOperationException("附件说明最多 1024 个字符，请缩短草稿后重新核对。");
+        // Unknown submissions are resolved separately and never authorize a resend.
+        var repeat=prior==null?FindRepeat(sql,item):null;
+        if(repeat?.Pending==true)
+            throw new InvalidOperationException("相同内容仍在等待平台确认，请先核对手机，暂不重复发送。");
+        if(repeat!=null)item=item with {RepeatAt=repeat.Stamp};
+        // Edits and revocations preserve the message ID. Bind the review to
+        // the exact state of the current message, ignoring older backfills.
+        var headChange=sql.Scalar(waiting?"""
+            SELECT kind||changed_at FROM wa_change WHERE pending=$p0
+            """:"""
+            SELECT ch.kind||ch.changed_at FROM as_pending p JOIN wa_change ch ON ch.pending=p.id WHERE p.message=$p0
+            """,waiting?WaitingHead(sql,item.Account,item.Phone):Number(args,"lastId"));
         var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
             item.ThreadId,item.CustomerId,item.Name,item.Account,item.Generation,item.Phone,item.Draft,item.FileToken,item.Filename,
             version=Number(args,"version"),last=Number(args,waiting?"latestPendingId":"lastId"),
-            replyHead=waiting?Number(args,"replyHead",-1):-1,item.ReplyTo,digest,prior=prior?.key
+            replyHead=waiting?Number(args,"replyHead",-1):-1,item.ReplyTo,digest,prior=prior?.key,repeat,headChange
         })));
         if(begin)
         {
             if(approval!.Fingerprint!=fingerprint)throw Changed();
+            if(repeat!=null && !args.Flag("confirmRepeat"))
+                throw new InvalidOperationException("该助理刚向此号码发送过相同内容，请核对是否需要重复发送。");
             if(resolve)
             {
                 string verified=args.Text("verified",10);

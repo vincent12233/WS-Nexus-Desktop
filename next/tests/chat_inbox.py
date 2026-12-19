@@ -41,6 +41,12 @@ def check(context, home):
         expect(rows.first).to_contain_text("对方：请问何时开课")
         expect(rows.last).to_contain_text("我：明天见")
         expect(rows.locator(".chat-receipt")).to_have_count(0)
+        choose("筛选会话")
+        people.get_by_label("会话类别").select_option("reply")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("请问何时开课")
+        choose("清除筛选")
+        expect(rows).to_have_count(2)
         expect(chat.locator(".messages")).to_contain_text("已折叠的来信")
         expect(chat.get_by_text("新建客户", exact=True)).to_have_count(0)
         if shots:

@@ -9,7 +9,7 @@ internal sealed partial class DeviceImport
         Action<SqliteConnection,string,WahaClient.Sent?> Persist,int Room,bool PrivateReply);
     sealed record Receipt(string Account,string Role,string Ticket,string Phase,string Error);
     readonly Dictionary<string,Receipt> receipts=new();
-    (string Ticket,int Version)? approvedConnection;
+    (string Ticket,int Version,string Sender)? approvedConnection;
 
     Job Online(SqliteConnection db,string account,string peer,bool outgoing)
     {
@@ -42,13 +42,18 @@ internal sealed partial class DeviceImport
         var job=Online(db,account,args.Text("phone",24),true);
         if(action.StartsWith("send.change",StringComparison.Ordinal))return ChangeAction(db,job,action,args);
         changeApproval=default;
-        var approval=(job.Ticket,job.ApprovalVersion);
+        var approval=(job.Ticket,job.ApprovalVersion,job.Phone);
+        if(args.TryGetProperty("expectedSender",out _) && args.Text("expectedSender",24)!=job.Phone)
+        {
+            approvedConnection=null;
+            throw new InvalidOperationException("发件号码已变化，请重新核对当前助理。");
+        }
         job.CheckPayload(args);
         if(action=="send.prepare")
         {
             var preview=Workspace.PrepareSend(db,args);
             approvedConnection=approval;
-            return preview.Preview();
+            return preview.Preview(job.Phone);
         }
         if(action is not ("send.start" or "send.resolve") || !args.Flag("confirm") || approvedConnection!=approval)
             throw new InvalidOperationException("当前连接或发送确认已变化，请重新核对。");

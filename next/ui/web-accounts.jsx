@@ -22,7 +22,7 @@ function AccountAvatar({row}){
   return <span class="wa-avatar" style={{'--wa-hue':(hue*137)%360}} aria-hidden="true">{mark}</span>
 }
 
-export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,move,issues}){
+export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,move,issues,replies}){
   const [filter,search]=useState('')
   const drag=useRef()
   const items=useRef()
@@ -33,6 +33,7 @@ export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,
   return <aside class="wa-accounts" aria-label="WhatsApp 账号">
     <header><strong>账号 · {rows.length}</strong><button class="icon" onClick={manage} aria-label="账号管理" title="账号管理"><Settings/></button></header>
     <button class="btn primary" onClick={()=>{search('');add()}}><Plus/>添加账号</button>
+    {replies.button}
     {(rows.length>6||filter)&&<label class="wa-find"><Search/><input aria-label="搜索助理账号" type="search" placeholder="名称或尾号" value={filter} onInput={e=>search(e.currentTarget.value)}
       onKeyDown={e=>{
         if(e.isComposing)return
@@ -47,6 +48,7 @@ export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,
         const status=page?.state==='ready'?presence[page.presence]||'确认中':pageLabel[page?.state||'idle']
         const count=unread.get(r.code)
         const issue=issues.get(r.code)
+        const waiting=replies.counts.get(r.code)
         return <div key={r.code} class="wa-card" draggable onDragStart={e=>{
           drag.current=r.code;e.dataTransfer.setData('text/plain',r.code);e.dataTransfer.effectAllowed='move'
         }} onDragEnd={()=>drag.current=null} onDragOver={e=>{if(drag.current)e.preventDefault()}}
@@ -57,7 +59,7 @@ export function AccountList({rows,row,webSessions,choose,unread,manage,add,edit,
             <AccountAvatar row={r}/>
             <span class="wa-who"><strong>{r.pinned&&<Pin/>}{title(r)}</strong>
               <small><span class={status==='已登录'?'wa-online':''}>{status}</span>{r.phoneTail?' · '+r.phoneTail:r.alias||r.nickname?' · '+r.code:''}</small>
-              {issue&&<small class="wa-issue">{issue}</small>}
+              {issue?<small class="wa-issue">{issue}</small>:waiting&&<small class="wa-reply-count">待回复 {waiting.count}</small>}
             </span>
             {!!count&&<span class="wa-unread" title={(page?.unread!=null?'WhatsApp 未读 ':'已采集的未读会话 ')+count}>{count>99?'99+':count}</span>}
           </button>

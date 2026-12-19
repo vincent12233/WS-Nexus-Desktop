@@ -64,7 +64,7 @@ public static partial class Assistant
 
     public static object Run(SqliteConnection db,string action,JsonElement args)
     {
-        using var tx=db.BeginTransaction(deferred:action is "assistant.coverage" or "assistant.pending" or "assistant.history" or "assistant.lists");
+        using var tx=db.BeginTransaction(deferred:action is "assistant.replyQueue" or "assistant.coverage" or "assistant.pending" or "assistant.history" or "assistant.lists");
         var sql = new ModuleDb(db,tx);
         var thread = args.Int("threadId");
         if(action is "assistant.file" or "assistant.message") Workspace.RequireIdentity(sql,args);
@@ -89,6 +89,7 @@ public static partial class Assistant
             "assistant.waitingDraft" => Workspace.WaitingDraft(sql,args),
             "assistant.waitingFile" => Workspace.WaitingAttachment(sql,args),
             "assistant.link" => RetryLink(sql,args),
+            "assistant.replyQueue" => ReplyQueue(sql,args),
             "assistant.coverage" => args.Text("kind")=="inbox" ? Inbox(sql,args) : Coverage(sql,args),
             "assistant.analyze" => Analyze(sql,args),
             "assistant.facts" => Facts(sql,args),
@@ -693,9 +694,16 @@ public static partial class Assistant
                     EXISTS(SELECT 1 FROM wa_waiting_draft d WHERE d.account=w.account AND d.peer=w.phone
                         AND d.generation=w.generation)
                 {Workspace.DirectoryRows}
-                  AND $p3=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
+                  AND $p3=0 AND $p5=0 AND ($p0='' OR w.account=$p0) AND instr(w.phone,$p1)>0
             ), page AS (
                 SELECT *,count(*) OVER() total FROM chats WHERE ($p3=0 OR unread>0) AND ($p4=0 OR draft)
+                    AND ($p5=0 OR (
+                        SELECT tail.outgoing FROM as_pending tail INDEXED BY as_waiting
+                        LEFT JOIN wa_pending_ack ack ON ack.pending=tail.id
+                        WHERE tail.message IS NULL AND tail.phone=chats.phone AND tail.account=chats.account
+                          AND (tail.outgoing=0 OR coalesce(ack.ack,1)>0)
+                          AND NOT EXISTS(SELECT 1 FROM wa_change WHERE pending=tail.id AND kind='revoke')
+                        ORDER BY tail.stamp DESC,tail.id DESC LIMIT 1)=0)
                 ORDER BY last DESC,account,phone LIMIT 50 OFFSET $p2
             )
             SELECT c.account,c.phone,c.waiting,c.last,c.total,coalesce(p.outgoing,0),coalesce(substr(p.body,1,160),''),
@@ -713,7 +721,7 @@ public static partial class Assistant
                 delivery=r.IsDBNull(7)?"":Workspace.DeliveryLabel("observed",r.GetInt32(7)),lastPendingId=r.GetInt32(8),hasDraft=r.GetBoolean(9),
                 unread=r.GetInt32(10)>0,unreadMessages=r.GetInt32(10),
                 directoryOnly=r.GetInt32(2)==0,directoryGeneration=r.IsDBNull(11)?(long?)null:r.GetInt64(11),portraitId=r.GetInt64(12)
-            },args.Text("account",30),args.Text("query"),args.Int("offset"),args.Flag("unreadOnly"),args.Flag("draftOnly"));
+            },args.Text("account",30),args.Text("query"),args.Int("offset"),args.Flag("unreadOnly"),args.Flag("draftOnly"),args.Flag("replyOnly"));
         return new {rows,total=rows.FirstOrDefault()?.total??0};
     }
 

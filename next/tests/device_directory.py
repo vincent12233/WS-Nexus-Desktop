@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from capture import group_customer, workspace
 from desktop import shots
-from device import CONTACT, OTHER, grant, rejected
+from device import CONTACT, OTHER, SELF, grant, rejected
 from device_archive import click, opened_device
 from device_archive_limited import connect, progress
 from device_direct import temporary_device, until
@@ -119,14 +119,21 @@ def check_ui(context, home, runtime):
         rows = chat.locator(".person")
         editor = chat.locator(".compose").get_by_label("回复草稿", exact=True)
         page.set_viewport_size({"width": 390, "height": 760})
+        with workspace(home) as peer:
+            for phrase in ("First reply", "Next reply"):
+                peer("web.phrases", account="A", generation=1, operation="add", body=phrase)
         device.emit("private-directory", chats=[dict(phone=CONTACT, at=int(time()))])
         expect(rows).to_be_visible()
         expect(chat.locator(".chat-sync")).to_contain_text("1 个会话")
         expect(rows).to_contain_text("等待同步消息")
         rows.click()
         expect(chat.locator(".messages")).to_contain_text("可以先发消息")
+        shortcuts = chat.locator(".reply-shortcuts")
+        click("First reply", shortcuts)
+        expect(editor).to_have_value("First reply")
+        expect(shortcuts).to_have_count(0)
+        assert not device.commands("send")
         page.set_viewport_size({"width": 1280, "height": 760})
-        editor.fill("First reply")
         expect(editor).to_be_focused()
         if shots:
             page.screenshot(path=shots / "directory.png")
@@ -138,6 +145,8 @@ def check_ui(context, home, runtime):
         click("在线发送", chat)
         review = page.get_by_role("dialog", name="在线发送一条回复")
         expect(review).to_contain_text(CONTACT)
+        expect(review).to_contain_text(SELF)
+        expect(review.get_by_text("我已核对聊天记录，仍需重复发送")).to_have_count(0)
         review.get_by_label("我已核对发件账号、收件号码和内容").check()
         click("确认发送这一条", review)
         command, = until(lambda: device.commands("send") or page.wait_for_timeout(50))
@@ -145,7 +154,22 @@ def check_ui(context, home, runtime):
         device.private(command["text"], key=command["id"], outgoing=True, ack=2)
         device.emit("private-sent", id=command["id"])
         expect(editor).to_have_value("")
-        editor.fill("Next reply")
+        click("First reply", shortcuts)
+        click("在线发送", chat)
+        repeat = review.get_by_label("我已核对聊天记录，仍需重复发送")
+        expect(repeat).not_to_be_checked()
+        review.get_by_label("我已核对发件账号、收件号码和内容").check()
+        confirm = review.get_by_role("button", name="确认发送这一条")
+        expect(confirm).to_be_disabled()
+        repeat.check()
+        expect(confirm).to_be_enabled()
+        if shots:
+            page.screenshot(path=shots / "repeat-review.png")
+        click("保留草稿", review)
+        expect(editor).to_have_value("First reply")
+        assert len(device.commands("send")) == 1
+        editor.fill("")
+        click("Next reply", shortcuts)
         device.private("Hi")
         expect(chat.locator(".messages")).to_contain_text("Hi")
         expect(rows).to_have_count(1)
@@ -159,6 +183,25 @@ def check_ui(context, home, runtime):
         expect(editor).to_have_value("Next reply")
         expect(chat.locator(".messages .message")).to_have_count(2)
         expect(rows).to_have_count(1)
+        expect(shortcuts).to_have_count(0)
+        editor.fill("")
+        click("First reply", shortcuts)
+        expect(editor).to_have_value("First reply")
+        click("在线发送", chat)
+        expect(review).to_contain_text("同号客户")
+        expect(review).to_contain_text(SELF)
+        expect(review).to_contain_text(CONTACT)
+        expect(repeat).not_to_be_checked()
+        review.get_by_label("我已核对发件账号、收件号码和内容").check()
+        expect(confirm).to_be_disabled()
+        repeat.check()
+        confirm.click()
+        again = until(lambda: device.commands("send")[1:] or page.wait_for_timeout(50))[0]
+        assert again["phone"] == CONTACT and again["text"] == "First reply"
+        device.private(again["text"], key=again["id"], outgoing=True, ack=2)
+        device.emit("private-sent", id=again["id"])
+        expect(editor).to_have_value("")
+        assert len(device.commands("send")) == 2
 
 
 if __name__ == "__main__":

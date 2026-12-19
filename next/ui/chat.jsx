@@ -11,7 +11,7 @@ import { Photo } from './customers.jsx'
 import { readVcard } from './chat-contacts.js'
 import { SeatHistory } from './seat-history.jsx'
 import { SeatDirectory, SeatSend, SeatStatus, seatPending, submitSeat } from './seat-online.jsx'
-import { EnableReplies, OnlineSend, sendOnce, useReplyTransfers } from './online-send.jsx'
+import { EnableReplies, OnlineSend, prepareReply, ReplyShortcuts, sendOnce, useReplyTransfers } from './online-send.jsx'
 import { useDevicePortraits } from './device-portraits.jsx'
 import { portraitOf,portraitKey,waitingInitials,RowPortrait } from './chat-portrait.jsx'
 import SingleCheck from '~icons/ph/check-bold'
@@ -481,13 +481,13 @@ function InboxTime({stamp}) {
 async function inbox(params,base,[start,unlinked]) {
   const {category,query,account,unreadOnly,listId,draftOnly,replyOnly,pending}=params
   const waiting=category==='待关联'
-  const linked=listId||replyOnly||pending||(category&&!waiting)
+  const linked=listId||pending||(category&&!waiting)
   const [threads,unmatched]=await Promise.all([
-    waiting?{contacts:[],total:0}:!linked&&!unreadOnly&&!draftOnly&&!query&&!start&&!account?base:
+    waiting?{contacts:[],total:0}:!linked&&!replyOnly&&!unreadOnly&&!draftOnly&&!query&&!start&&!account?base:
       call('workspace.snapshot',{...params,offset:start,limit:pageSize,inboxPage:true}).then(data=>({
         more:data.more,contacts:data.contacts.map(c=>({...c,avatar:avatarUrl(c.avatar)}))
       })),
-    linked||!(base.waitingCount||base.directoryOnlyCount)?null:call('assistant.coverage',{kind:'inbox',account,query,offset:unlinked,unreadOnly,draftOnly})
+    linked||!(base.waitingCount||base.directoryOnlyCount)?null:call('assistant.coverage',{kind:'inbox',account,query,offset:unlinked,unreadOnly,draftOnly,replyOnly})
   ])
   const rows=[],queued=unmatched?.rows||[]
   let i=0,j=0
@@ -1498,18 +1498,18 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
       if(await flush()===false||!mounted.current)return
       const proof={...replyProof(),quoteId:quoted?.id}
       const {available,reason,phone:sender}=await call('send.available',{account:proof.account,peer:proof.phone})
-      const preview=available?await call('send.prepare',{...proof,allowReview:true}):null
+      const preview=available?await prepareReply(proof,device?.phone||sender):null
       if(!mounted.current)return
       local.clear()
-      setTool({online:{proof,preview,sender,reason,sendTicket}})
+      setTool({online:{proof,preview,reason,sendTicket}})
     })
   }
-  function submitOnline(verified) {
+  function submitOnline(verified,repeat) {
     run(async()=>{
       const item=tool.online
       if(!item.preview.unconfirmedAt){
         try{
-          await transfers.submit(item)
+          await transfers.submit(item,repeat)
           if(mounted.current)setTool(null)
         }catch(e){
           if(mounted.current)setTool({online:{...item,outcome:e.message}})
@@ -1675,6 +1675,8 @@ function Thread({contact, transfers, demo, connections, refresh, notify, go, ope
         {replying&&!busy&&history?.deliveryWarning&&<div class="seat-warning" role="status">{history.deliveryWarning}</div>}
         {history&&replying&&drafts.copies()}
         {replying && drafts.notice}
+        {online&&canReview&&!draft&&!drafts.file&&!history.deliveryWarning&&
+          <ReplyShortcuts phrases={extra.phrases} editor={editor} insert={type}/>}
         <textarea ref={editor} rows="2" maxLength={16000} data-chat-draft={replying?'':null} aria-label={replying?'回复草稿':'客户来信'}
           placeholder={replying?'以助理 '+contact.account+' 回复…':'记录客户来信原文…'}
           value={incoming ?? draft} disabled={!history} readOnly={busy}
@@ -1787,6 +1789,14 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
     if(alive.current&&changed)refresh().catch(e=>notify(e.message))
   },identity)
   const {draft,file,flush}=drafts
+  const [phrases,setPhrases]=useState([])
+  useEffect(()=>{
+    if(!canSend)return
+    let active=true
+    call('web.phrases',{account,generation}).then(list=>{if(active)setPhrases(list)})
+      .catch(()=>{if(active)setPhrases([])})
+    return ()=>{active=false}
+  },[account,generation,canSend])
   useLayoutEffect(()=>{
     drafts.load(initial,draftFile)
     return ()=>{alive.current=false}
@@ -1840,17 +1850,17 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
         setTool({...review,enable:{ticket,approval,account,phone:sender,peer:phone}})
         return
       }
-      const preview=await call('send.prepare',{...proof,allowReview:true})
-      if(alive.current)setTool({...review,online:{proof,preview,sender:device.phone}})
+      const preview=await prepareReply(proof,device.phone)
+      if(alive.current)setTool({...review,online:{proof,preview}})
     })
   }
-  function submit(verified){
+  function submit(verified,repeat){
     run(async()=>{
       if(tool.online.preview.unconfirmedAt){
         await sendOnce(tool.online,verified)
         await reload()
         await refresh()
-      }else await transfers.submit(tool.online)
+      }else await transfers.submit(tool.online,repeat)
       setTool(null)
     })
   }
@@ -1881,6 +1891,8 @@ function WaitingComposer({account,phone,lastPendingId,directoryGeneration,page,l
         <button type="button" class="link chat-pending-file" title={file.filename} onClick={()=>setTool({file})}><Paperclip/><span>{file.filename}</span></button>
         <button class="icon" type="button" aria-label="移除草稿附件" disabled={locked} onClick={()=>changeFile(null)}><X/></button>
       </div>}
+      {!locked&&!draft&&!file&&!deliveryWarning&&canSend&&latest&&!failure&&
+        <ReplyShortcuts phrases={phrases} editor={editor} insert={drafts.type}/>}
       <textarea ref={editor} data-chat-draft="" rows="2" maxLength={16000} aria-label="回复草稿"
         placeholder={'以助理 '+account+' 回复 '+phone+'…'} readOnly={locked} value={draft}
         onInput={e=>drafts.type(e.currentTarget.value)} onBlur={flush} onPaste={pasteFiles(changeFile)}
@@ -2172,7 +2184,12 @@ function ChatInbox(props) {
       // A link to a specific thread takes precedence over the saved account filter.
       setRole('assistant');setChoose(false);setUnlinked(null);setPaused(false);setDrawer('')
       requested.current=target.threadId
-    } else if(Object.hasOwn(boxNames,target?.role)) switchTo(target.role,target.account)
+    } else if(Object.hasOwn(boxNames,target?.role)){
+      switchTo(target.role,target.account)
+      if(target.role==='assistant'&&target.waitingReply&&target.waitingReply.account===target.account){
+        setUnlinked(target.waitingReply);setDrawer('')
+      }
+    }
   },[target])
   useLayoutEffect(()=>{
     if(!selected||requested.current!==selected.threadId)return

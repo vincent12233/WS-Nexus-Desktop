@@ -9,6 +9,7 @@ import {hideWeb, useWebChannel, useWebUpdates} from './web-channel.js'
 import {AccountForm} from './maintenance.jsx'
 import {portraitKey,RowPortrait} from './chat-portrait.jsx'
 import {InlineTranslation} from './inline-translation.jsx'
+import {useReplyQueue} from './web-replies.jsx'
 import {cards,eligible,captureStatus,validOwner} from './web-sessions.js'
 import {AccountList,AccountOptions,AddAccount,binding,title} from './web-accounts.jsx'
 
@@ -33,6 +34,32 @@ function VerifyLogin({row,connection,webLogin,close}) {
         <button class="btn primary" disabled={!number}>确认号码</button></div>
     </form>
   </Modal>
+}
+
+async function visibleNumber(identity){
+  try{
+    const {phone}=await call('web.number',identity)
+    return validOwner(phone)?phone:''
+  }catch{return ''}
+}
+
+// A narrow panel covers the native browser. Keep only the snapshot taken
+// just before opening it and follow the visible heading again on resize.
+function useVisibleNumber(panel,identity,enabled,changed){
+  useLayoutEffect(()=>{
+    if(!enabled)return
+    let done=false,timer,previous
+    async function read(){
+      if(!document.hidden&&getComputedStyle(panel.current).position!=='absolute'){
+        const candidate=await visibleNumber(identity)
+        if(done)return
+        if(candidate!==previous)changed(previous=candidate)
+      }
+      timer=setTimeout(read,2200)
+    }
+    read()
+    return ()=>{done=true;clearTimeout(timer)}
+  },[identity,enabled])
 }
 
 function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,translation,initialPhone}) {
@@ -62,30 +89,10 @@ function CustomerCheck({row,identity,ready,revision,close,openChat,go,translate,
     }).catch(e=>{if(!cancelled){show(null);warn(e.message)}})
     return ()=>{cancelled=true}
   },[query,revision])
-  // Only follow the visible heading while the user has the panel open.
-  // Manual input takes priority until the user explicitly resumes following.
-  useLayoutEffect(()=>{
-    if(manual||!ready)return
-    let done=false,timer,previous
-    async function read(){
-      // In a narrow window the panel covers the native browser. Keep the
-      // number read just before opening it, and resume following on resize.
-      if(document.hidden||getComputedStyle(panel.current).position==='absolute'){
-        timer=setTimeout(read,2200)
-        return
-      }
-      let candidate=''
-      try{candidate=(await call('web.number',identity)).phone||''}catch{}
-      if(done)return
-      if(candidate!==previous){
-        lastVisible.current=previous=candidate
-        show(null);edit(candidate);warn('');search(candidate?{phone:candidate}:null)
-      }
-      timer=setTimeout(read,2200)
-    }
-    read()
-    return ()=>{done=true;clearTimeout(timer)}
-  },[identity,ready,manual])
+  useVisibleNumber(panel,identity,ready&&!manual,candidate=>{
+    lastVisible.current=candidate
+    show(null);edit(candidate);warn('');search(candidate?{phone:candidate}:null)
+  })
   function submit(e){
     e.preventDefault()
     const value=phone.replace(/[ ().-]/g,'')
@@ -178,11 +185,15 @@ function Capture({row,connection,errors,close,go,notify,refresh,webLogin,status}
 }
 
 
-function QuickReplies({row,close,notify}){
+function QuickReplies({row,identity,sender,initialPhone,close,notify}){
+  const [phone,setPhone]=useState(initialPhone)
+  const [filter,search]=useState('')
+  const [warning,warn]=useState('')
   const [list,setList]=useState([])
   const [text,edit]=useState('')
   const [busy,wait]=useState(false)
   const panel=useRef()
+  useVisibleNumber(panel,identity,!!sender,setPhone)
   async function update(operation='',id=0){
     wait(true)
     try{
@@ -192,22 +203,43 @@ function QuickReplies({row,close,notify}){
   }
   useEffect(()=>{update()},[])
   async function copy(body){
+    if(busy)return
+    const current=panel.current
+    const overlay=getComputedStyle(current).position==='absolute'
+    wait(true);warn('')
     try{
+      if(sender&&!overlay){
+        const latest=await visibleNumber(identity)
+        if(panel.current!==current||document.hidden)return
+        if(latest!==phone){
+          setPhone(latest)
+          warn('当前聊天已变化，未复制。请核对收件人后再试。')
+          return
+        }
+      }
       await navigator.clipboard.writeText(body)
-      if(panel.current&&getComputedStyle(panel.current).position==='absolute')close()
-      notify('已复制，请在聊天框粘贴后发送')
-    }
-    catch{notify('请选中文字手动复制')}
+      if(panel.current!==current)return
+      if(overlay)close()
+      notify('已复制，请在网页版核对收件人后粘贴')
+    }catch{if(panel.current===current)warn('请选中文字手动复制。')}
+    finally{if(panel.current===current)wait(false)}
   }
+  const matches=list.filter(item=>item.body.toLowerCase().includes(filter.trim().toLowerCase()))
   return <aside ref={panel} class="wa-customer">
     <header><strong>快捷回复</strong><button class="icon" aria-label="关闭快捷回复" onClick={close}><X/></button></header>
+    <small>{title(row)}{sender&&<> · <bdi dir="ltr">{sender}</bdi></>}</small>
+    <p aria-live="polite">{sender&&phone?<>聊天标题 · <bdi dir="ltr">{phone}</bdi></>:'请在网页版核对收件人。'}</p>
+    {warning&&<p role="alert">{warning}</p>}
     <form onSubmit={e=>{e.preventDefault();update('add')}}>
       <label class="field">常用语<textarea rows={3} maxLength={500} value={text} onInput={e=>edit(e.currentTarget.value)}/></label>
       <button class="btn primary" disabled={busy||!text.trim()}>添加常用语</button>
     </form>
-    {list.map(item=><section key={item.id}>
+    {(list.length>5||filter)&&<input type="search" class="control" aria-label="搜索常用语" placeholder="搜索常用语"
+      value={filter} onInput={e=>search(e.currentTarget.value)}/>}
+    {!!filter&&!matches.length&&<small>没有匹配的常用语</small>}
+    {matches.map(item=><section key={item.id}>
       <p>{item.body}</p><div class="mt-actions">
-        <button class="btn" onClick={()=>copy(item.body)}><Copy/>复制</button>
+        <button class="btn" disabled={busy} onClick={()=>copy(item.body)}><Copy/>复制</button>
         <button class="link" disabled={busy} onClick={()=>update('remove',item.id)}>移除</button>
       </div>
     </section>)}
@@ -306,6 +338,12 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
   }
   function dialog(name){hideWeb();setModal(name)}
   const close=()=>setModal('')
+  const replies=useReplyQueue({rows,webSessions,receiver,revision,open:modal==='replies',show:()=>dialog('replies'),close,
+    locate:item=>{
+      select(item.account)
+      if(item.threadId)openChat(item.threadId,true)
+      else go('chat',{role:'assistant',account:item.account,waitingReply:item})
+    }})
   function created(code){
     close();select(code);registered(code)
     first.current=true
@@ -351,22 +389,22 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
   async function toggle(name){
     opening.current=null
     if(side===name)return setSide('')
-    if(name==='quick')return setSide(name)
-    if(side==='customer'||side==='translate')return setSide(name)
+    if(side)return setSide(name)
     let phone=''
-    if(!side&&ready&&getComputedStyle(host.current).getPropertyValue('--wa-overlay').trim()==='1'){
+    if(ready&&(name!=='quick'||status.checked)&&getComputedStyle(host.current).getPropertyValue('--wa-overlay').trim()==='1'){
       // A hide overtakes queued IPC in WinUI. Read before covering this view,
       // and discard a late reply if the operator switches accounts or tools.
       const token=opening.current={}
-      try{phone=(await call('web.number',identity)).phone||''}catch{}
+      phone=await visibleNumber(identity)
       if(opening.current!==token||webSessions.get(row)?.identity!==identity)return
       opening.current=null
     }
     setHeading(phone?{identity,phone}:null)
     setSide(name)
   }
+  const initialPhone=heading&&heading.identity===identity?heading.phone:''
   return <section class="wa-work" aria-label="WhatsApp 网页版">
-    {!!rows.length&&<AccountList {...{rows,row,webSessions,choose,unread,manage,move,issues}} add={()=>dialog('add')} edit={r=>{edit(r);dialog('settings')}}/>}
+    {!!rows.length&&<AccountList {...{rows,row,webSessions,choose,unread,manage,move,issues,replies}} add={()=>dialog('add')} edit={r=>{edit(r);dialog('settings')}}/>}
     <div class="wa-main">
       {row&&<header class="wa-bar">
         <strong title={row.code}>{title(row)}</strong>
@@ -402,8 +440,9 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
             </>}
           </div>}
         </div>
-        {side&&row&&status.linked&&(side==='quick'?<QuickReplies key={row.code} {...{row,notify}} close={()=>setSide('')}/>:
-          <CustomerCheck key={row.code+':'+(identity?.view||'')} {...{row,identity,ready,revision,openChat,go,translate}} initialPhone={heading&&heading.identity===identity?heading.phone:''} translation={side==='translate'} close={()=>setSide('')}/>)}
+        {side&&row&&status.linked&&(side==='quick'?<QuickReplies key={row.code+':'+loginKey} {...{row,notify,identity,initialPhone}}
+          sender={ready&&status.checked?connection.phone:''} close={()=>setSide('')}/>:
+          <CustomerCheck key={row.code+':'+(identity?.view||'')} {...{row,identity,ready,revision,openChat,go,translate}} initialPhone={initialPhone} translation={side==='translate'} close={()=>setSide('')}/>)}
         {row&&<div class="wa-tools" role="navigation" aria-label="网页工具">
           <button disabled={!status.linked} aria-pressed={side==='customer'} onClick={()=>toggle('customer')}><User/>客户资料</button>
           <button disabled={!status.linked} aria-pressed={side==='quick'} onClick={()=>toggle('quick')}><Message/>快捷回复</button>
@@ -413,6 +452,7 @@ export function WebWorkbench({initial,remember,back,go,connections,notify,refres
         </div>}
       </div>
     </div>
+    {replies.panel}
     {modal==='ai'&&row&&status.linked&&<Modal wide title={'AI 自动化 · 助理 '+row.code} close={close}>
       <AiAutomation fixed initial={row.code} {...{go,openChat,refresh,revision}}/>
     </Modal>}

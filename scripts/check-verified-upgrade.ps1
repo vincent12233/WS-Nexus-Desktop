@@ -87,6 +87,20 @@
         $release = @{ tag_name='v0.2.32'; draft=$false; prerelease=$false; assets=$assets }
         $hash = Get-VerifiedReleaseFiles $release '' $output -Cache @($base) 6>$null
         if ($hash -cne $setupHash) { throw 'Unexpected setup hash' }
+        Reject { Get-VerifiedReleaseFiles $release '' $output -Version '0.2.33' } '正式版类型'
+        $release33 = @{ tag_name='v0.2.33'; draft=$false; prerelease=$false; assets=$assets }
+        Reject { Get-VerifiedReleaseFiles $release33 '' $output -Version '0.2.33' } '公开附件元数据'
+        $assets33 = foreach ($asset in $assets) {
+            $entry = $asset.Clone()
+            $entry.name = $asset.name.Replace('0.2.32','0.2.33')
+            $entry.browser_download_url = $asset.browser_download_url.Replace('0.2.32','0.2.33')
+            if ($entry.name -cne $asset.name) { [IO.File]::Copy("$base/$($asset.name)", "$base/$($entry.name)") }
+            $entry
+        }
+        $release33.assets = $assets33
+        $output33 = [IO.Directory]::CreateDirectory("$base/download33").FullName
+        $verified33 = Get-VerifiedReleaseFiles $release33 $base $output33 -Version '0.2.33' -Cache @($base) 6>$null
+        if ($verified33 -cne $setupHash) { throw 'Unexpected 0.2.33 setup hash' }
         $release.tag_name = 'v0.2.30'
         Reject { Get-VerifiedReleaseFiles $release '' $output -Cache @($base) } '正式版类型'
         $oldStamp = "$source/installed.json"

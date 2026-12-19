@@ -3,43 +3,50 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateRange(1,[long]::MaxValue)][long]$ArtifactId,
-    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit
+    [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit,
+    [switch]$PublishOnly
 )
 
 . "$PSScriptRoot/stable-release.ps1"
 . "$PSScriptRoot/windows-release-tools.ps1"
-. "$PSScriptRoot/install-verified.ps1"
+if (!$PublishOnly) { . "$PSScriptRoot/install-verified.ps1" }
 
 if (!$IsWindows -or ![Environment]::UserInteractive -or [Environment]::OSVersion.Version.Build -lt 22621 -or
     [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
     throw '请在原 Windows 11 x64 签名电脑上使用 64 位 PowerShell 7.4 或更新版本。'
 }
-$tag = 'v0.2.32'
-$stem = 'WS-Nexus-0.2.32-Windows-x64'
-$lock = [Threading.Mutex]::new($false, 'Local\WSNexus-Release-0.2.32')
+$lock = $null
 $held = $false
 $temp = $null
 Push-Location -LiteralPath "$PSScriptRoot/.."
 try {
+    $version = Get-StableVersion
+    if ($version -cnotin '0.2.32','0.2.33') { throw '当前版本不支持此发布入口。' }
+    if ($version -cne '0.2.32' -and !$PublishOnly) { throw '请指定 -PublishOnly，仅发布并校验，不覆盖安装。' }
+    $tag = "v$version"
+    $stem = "WS-Nexus-$version-Windows-x64"
+    $lock = [Threading.Mutex]::new($false, "Local\WSNexus-Release-$version")
     try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
     if (!$held) { throw '已有发布窗口在运行，请查看原窗口。' }
     if ((git rev-parse HEAD) -cne $Commit -or (git branch --show-current) -cne 'main' -or
-        (git status --porcelain) -or (Get-StableVersion) -cne '0.2.32') {
+        (git status --porcelain)) {
         throw '请核对本次构建对应的 main 提交、版本及工作目录。'
     }
     if (Get-Process -Name Nexus.Windows -ErrorAction SilentlyContinue) {
         throw '请先从托盘完全退出 WS Nexus。'
     }
-    try {
-        $state = Test-VerifiedUpgrade
-        if ($state -eq 'Ready') { Write-Host '已核实本机安装。正式发布后将备份、安装并核对资料库。' }
-    } catch {
-        Write-Warning "本机尚不具备自动升级条件，签名发布可继续。$($_.Exception.Message)"
+    if (!$PublishOnly) {
+        try {
+            $state = Test-VerifiedUpgrade
+            if ($state -eq 'Ready') { Write-Host '已核实本机安装。正式发布后将备份、安装并核对资料库。' }
+        } catch {
+            Write-Warning "本机尚不具备自动升级条件，签名发布可继续。$($_.Exception.Message)"
+        }
     }
     $latest = Invoke-RestMethod "$api/releases/latest" -MaximumRetryCount 2 -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 40
     $result = @{}
     if ($latest.tag_name -cne $tag) {
-        Assert-NewVersion '0.2.32' $latest.tag_name
+        Assert-NewVersion $version $latest.tag_name
         $cert = Get-Item "Cert:\CurrentUser\My\$($pin.Thumbprint)" -ErrorAction SilentlyContinue
         if (!$cert.HasPrivateKey -or $cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -lt (Get-Date)) {
             throw '当前用户没有可用的原项目私钥，请换回上次签名的 Windows 用户。不要导出私钥。'
@@ -67,12 +74,13 @@ try {
     if ($ref.object.type -cne 'commit' -or $ref.object.sha -cne $Commit) { throw '正式版标签与源码提交不一致。' }
     $download = Join-Path $PWD "build/verify-$([guid]::NewGuid().ToString('N'))"
     [void][IO.Directory]::CreateDirectory($download)
-    $setupHash = Get-VerifiedReleaseFiles $latest $result.Assets $download
+    $setupHash = Get-VerifiedReleaseFiles $latest $result.Assets $download -Version $version
     Write-Host "正式发布与三个公开附件核对通过。$($latest.html_url)"
+    if ($PublishOnly) { return }
     Install-VerifiedRelease -Setup (Join-Path $download "$stem-Setup.exe") -ExpectedHash $setupHash -Commit $Commit
 } finally {
     if ($temp) { Remove-Item -LiteralPath $temp -Force -Recurse -ErrorAction SilentlyContinue }
     if ($held) { $lock.ReleaseMutex() }
-    $lock.Dispose()
+    if ($lock) { $lock.Dispose() }
     Pop-Location
 }

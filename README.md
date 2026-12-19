@@ -8,6 +8,14 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 
 上图与[运行总览](docs/guide/overview-0.2.27.png)均为 0.2.27 桌面前端的示例工作区，使用虚构资料在 Chromium 中截取。
 
+## 0.2.33 源码变更
+
+- 消息工作台按助理独立显示账号，解锁后分批恢复网页和已授权的后台接收。核对本人号码后可联动客户资料，断线恢复时自动尝试补收。
+- 未匹配私聊仍可收发，不单独建档。后续匹配客户中心已有档案后，关联会话并按授权补齐空白资料。
+- 「待回复」汇总已核对账号近 24 小时的已采集私聊，按等待时长排序。点击可定位到相应助理的聊天记录。
+- 快捷回复可填入空白草稿。工作台在线发送前复核收发号码，提示同一助理近 5 分钟内向同一号码发送的重复内容。直接在 WhatsApp 网页或手机发送时不受此限制。
+- 沿用 v13 资料库。升级前请先保存加密备份并从托盘完全退出旧版。
+
 ## 0.2.32 源码变更
 
 - 消息工作台支持切换多个 WhatsApp 网页账号。网页版聊天和设备后台采集各自登录、授权，可同时使用。
@@ -43,15 +51,15 @@ WS Nexus 是 Windows 和 macOS 上的客户工作台。可在同一窗口查看�
 Get-ChildItem -File | Where-Object Name -Match '^WS-Nexus-[0-9]+[.][0-9]+[.][0-9]+-Windows-x64-Setup[.]exe$' | Get-FileHash -Algorithm SHA256
 ```
 
-v0.2.29、v0.2.30 和 v0.2.32 沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
+v0.2.29、v0.2.30、v0.2.32 和 v0.2.33 沿用 v0.2.28 的项目自签名证书和 DigiCert 时间戳。Windows 默认不信任该证书，可能提示未知发布者。请保留系统保护设置，不要把项目证书安装为受信任的根证书。可下载的版本以 [GitHub 最新正式版](https://github.com/vincent12233/WS-Nexus-Desktop/releases/latest) 为准。
 
-v0.2.29、v0.2.30 和 v0.2.32 的发布范围仅限 Windows x64 手动安装包。[macOS 源码与打包说明](next/Mac/README.md)
+v0.2.29、v0.2.30、v0.2.32 和 v0.2.33 的发布范围仅限 Windows x64 手动安装包。[macOS 源码与打包说明](next/Mac/README.md)
 
 ## Code signing policy
 
 [Windows 代码签名政策](docs/CODE_SIGNING.md) · [隐私政策 / Privacy policy](docs/PRIVACY.md)
 
-v0.2.29、v0.2.30 和 v0.2.32 沿用原发布机的本机签名流程。此后的 Windows 正式版须经 SignPath Foundation 批准并通过签名校验。请对照各版说明核验安装器。
+v0.2.29、v0.2.30、v0.2.32 和 v0.2.33 沿用原发布机的本机签名流程。此后的 Windows 正式版须经 SignPath Foundation 批准并通过签名校验。请对照各版说明核验安装器。
 
 ## 许可证
 

@@ -35,14 +35,22 @@ function Assert-NewVersion([string]$version, [string]$latest) {
 # Only these exact versions use the original Windows signing workstation. All other releases
 # must still supply a SignPath-signed archive and the matching release proof.
 function Get-ReleaseArtifactName([string]$Version) {
-    if (@('0.2.29','0.2.30','0.2.32').Contains($Version)) { return 'Build-Windows-X64' }
+    if (@('0.2.29','0.2.30','0.2.32','0.2.33').Contains($Version)) { return 'Build-Windows-X64' }
     return 'Signed-Windows-X64'
 }
 
 function Get-ReleaseDescription([string]$version, [string]$commit) {
     $stem = "WS-Nexus-$version-Windows-x64"
     if ((Get-ReleaseArtifactName $version) -ceq 'Build-Windows-X64') {
-        if ($version -ceq '0.2.32') {
+        if ($version -ceq '0.2.33') {
+            $changes = @(
+                '消息工作台按助理独立显示多个 WhatsApp 账号，切换时其他网页保持打开。解锁后分批恢复网页和已授权的后台接收。断线后自动尝试重连和补收，可用历史取决于手机和授权范围。'
+                '未匹配号码仍可收发私聊，不单独建档。后续匹配客户中心已有档案后，自动关联会话并按授权补齐空白资料。'
+                '「待回复」汇总已核对账号近 24 小时采集的未答私聊，等待满 15 分钟突出显示。点选可打开对应助理的聊天记录。'
+                '快捷回复可填入空白草稿。工作台在线发送前再次核对发件账号和收件号码。同一账号在 5 分钟内向同一号码发送相同内容时，需额外确认。此保护不适用于直接在 WhatsApp 网页或手机上的发送操作。'
+                '适用于 Windows 11 x64（22621 或以上），需要 Microsoft Edge WebView2。安装前请先保存加密备份并从托盘完全退出旧版。已有 v13 资料库无需迁移。首次解锁旧库时将先保存加密副本，再升级至 v13。0.2.30 正式版和更早版本无法打开升级后的资料库。'
+            ) -join "`n`n"
+        } elseif ($version -ceq '0.2.32') {
             $changes = @(
                 '消息工作台支持双通道。可在内嵌 WhatsApp 网页版切换助理账号并正常聊天。要同步会话，请用同一号码单独开启后台采集。选择「全部可用私聊」可同时接收未匹配号码的消息。'
                 '授权后可自动采集私聊头像。未匹配的头像随会话加密保存，不单独建档。后续匹配客户中心时只补空头像。群组监控可补查已核实成员的姓名和头像，按各群设置的渠道建档，也可为渠道为空的群指定默认值。头像和姓名受对方隐私设置限制。'
